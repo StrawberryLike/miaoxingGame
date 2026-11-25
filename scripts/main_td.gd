@@ -348,7 +348,7 @@ func _end_game(win: bool) -> void:
 	else:
 		result_lbl.text = "猫咖失守……"
 		result_lbl.add_theme_color_override("font_color", Color(1.0, 0.45, 0.4))
-		result_sub.text = "老鼠冲进了猫咖（剩 %d 心）\n按 R 重新来过" % hearts
+		result_sub.text = "老鼠冲进了猫咖……\n按 R 重新来过"
 		sfx_play("gameover")
 
 func _unhandled_input(event: InputEvent) -> void:
