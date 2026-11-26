@@ -174,12 +174,18 @@ func _add_cat_to_roster(id: String) -> void:
 
 func _recompute_bonds() -> void:
 	var r: Dictionary = BOND_SCRIPT.compute(roster)
+	var old: Array = _bond_active.duplicate()
 	_bond_active = r["active"]
 	_bond_effects = r["effects"]
 	for cu in cat_units:
 		if is_instance_valid(cu):
 			cu.apply_bonds(_bond_effects)
 	_bond_text()
+	# 新激活的羁绊全局提示（初始三猫不算）
+	if state != "intro" and not game_over:
+		for key in _bond_active:
+			if not old.has(key):
+				float_text("羁绊激活！%s" % BOND_SCRIPT.BOND_DESCS.get(key, key), Vector2(640, 250), Color(1.0, 0.9, 0.4), 20, 1.6, -30.0)
 
 func _bond_text() -> String:
 	var parts: Array = []
