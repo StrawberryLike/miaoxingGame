@@ -58,6 +58,7 @@ var _shake_mag: float = 6.0
 var _grass: Array = []
 var _sfx_last: Dictionary = {}
 var _auto_mode: String = ""
+var _shot_at: float = 0.0   # SHOT_AT 环境变量：第 N 秒截图后退出（视觉 QA 测试后门）
 
 # HUD
 var _font: SystemFont
@@ -144,6 +145,8 @@ func _ready() -> void:
 	sfx_play("levelup")
 	# 平衡性自动测试：AUTO_MODE 环境变量 = skills / full（正常游玩不存在该变量，无影响）
 	_auto_mode = OS.get_environment("AUTO_MODE")
+	# 视觉 QA：SHOT_AT 秒数后截图退出
+	_shot_at = OS.get_environment("SHOT_AT").to_float()
 
 # 自动驾驶：skills=技能 CD 好就放；full=技能+有钱就升最便宜的猫
 func _auto_drive() -> void:
@@ -393,6 +396,18 @@ func _unhandled_input(event: InputEvent) -> void:
 # ---------- 主循环 ----------
 
 func _process(delta: float) -> void:
+	# 视觉 QA 截图
+	if _shot_at > 0.0:
+		_shot_at -= delta
+		if _shot_at <= 0.0:
+			await RenderingServer.frame_post_draw
+			var img: Image = get_viewport().get_texture().get_image()
+			var dir_name: String = "res://screenshots"
+			if not DirAccess.dir_exists_absolute(ProjectSettings.globalize_path(dir_name)):
+				DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dir_name))
+			img.save_png(dir_name + "/shot.png")
+			get_tree().quit()
+			return
 	# 平衡性自动测试
 	if _auto_mode != "" and not game_over:
 		_auto_drive()
