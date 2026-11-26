@@ -90,6 +90,12 @@ var _perf_sum: float = 0.0
 var shop_slots: Array = []          # 3 个猫 id（"" = 空格）
 var shop_btns: Array[Button] = []
 var shop_icons: Array[TextureRect] = []
+var shop_cards: Array[Panel] = []     # v0.9 立式卡牌边框（稀有度配色）
+var shop_card_names: Array[Label] = []
+var shop_card_roles: Array[Label] = []
+var shop_card_costs: Array[Label] = []
+var shop_card_stars: Array[Label] = []
+var card_flip: Array[float] = [0.0, 0.0, 0.0]  # 翻面动画剩余时间（>0 = 翻面中）
 var refresh_btn: Button
 var expand_btn: Button
 var start_btn: Button
@@ -345,49 +351,83 @@ func _build_shop() -> void:
 	shop_title.size = Vector2(680, 34)
 	shop_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	shop_title.add_theme_font_override("font", _font)
-	shop_title.add_theme_font_size_override("font_size", 24)
+	shop_title.add_theme_font_size_override("font_size", 22)
 	shop_title.add_theme_color_override("font_color", Color(1.0, 0.9, 0.6))
 	shop_layer.add_child(shop_title)
+	# v0.9 立式卡牌：立绘 + 名字 + 职业稀有度 + 费用 + 升星角标，边框按稀有度配色
 	for i in 3:
-		# 猫头像（v0.7.5：精灵图；无图则空白）
+		var cx: float = 320.0 + i * 220.0
+		var card := Panel.new()
+		card.position = Vector2(cx + 8, 186)
+		card.size = Vector2(160, 208)
+		var csb := StyleBoxFlat.new()
+		csb.bg_color = Color(0.13, 0.14, 0.2, 0.95)
+		csb.border_color = Color(0.6, 0.6, 0.6, 1.0)
+		csb.set_border_width_all(3)
+		csb.set_corner_radius_all(10)
+		card.add_theme_stylebox_override("panel", csb)
+		shop_layer.add_child(card)
+		shop_cards.append(card)
 		var icon := TextureRect.new()
-		icon.position = Vector2(322 + i * 220, 168)
-		icon.size = Vector2(196, 116)
+		icon.position = Vector2(cx + 26, 192)
+		icon.size = Vector2(124, 104)
 		icon.expand_mode = TextureRect.EXPAND_KEEP_SIZE
 		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		shop_layer.add_child(icon)
 		shop_icons.append(icon)
+		var nm := _mk_shop_label(Vector2(cx + 8, 300), 160, 20, Color(1, 1, 1))
+		shop_card_names.append(nm)
+		var rl := _mk_shop_label(Vector2(cx + 8, 326), 160, 15, Color(0.8, 0.85, 0.95))
+		shop_card_roles.append(rl)
+		var ct := _mk_shop_label(Vector2(cx + 8, 354), 160, 18, Color(1.0, 0.88, 0.5))
+		shop_card_costs.append(ct)
+		var st := _mk_shop_label(Vector2(cx + 96, 186), 64, 15, Color(1.0, 0.9, 0.4))
+		shop_card_stars.append(st)
 		var b := Button.new()
-		b.position = Vector2(320 + i * 220, 292)
-		b.size = Vector2(200, 88)
-		b.add_theme_font_override("font", _font)
-		b.add_theme_font_size_override("font_size", 17)
+		b.position = Vector2(cx + 8, 186)
+		b.size = Vector2(160, 208)
+		b.flat = true
 		b.pressed.connect(_buy_slot.bind(i))
 		shop_layer.add_child(b)
 		shop_btns.append(b)
-	refresh_btn = Button.new()
-	refresh_btn.position = Vector2(320, 400)
-	refresh_btn.size = Vector2(200, 46)
-	refresh_btn.add_theme_font_override("font", _font)
-	refresh_btn.add_theme_font_size_override("font_size", 17)
+	refresh_btn = _mk_shop_btn(Vector2(320, 408), Vector2(200, 44), "刷新")
 	refresh_btn.pressed.connect(_refresh_shop)
-	shop_layer.add_child(refresh_btn)
-	expand_btn = Button.new()
-	expand_btn.position = Vector2(540, 400)
-	expand_btn.size = Vector2(200, 46)
-	expand_btn.add_theme_font_override("font", _font)
-	expand_btn.add_theme_font_size_override("font_size", 17)
+	expand_btn = _mk_shop_btn(Vector2(540, 408), Vector2(200, 44), "扩容咖位")
 	expand_btn.pressed.connect(_expand_slots)
-	shop_layer.add_child(expand_btn)
-	start_btn = Button.new()
-	start_btn.position = Vector2(760, 400)
-	start_btn.size = Vector2(200, 46)
-	start_btn.add_theme_font_override("font", _font)
-	start_btn.add_theme_font_size_override("font_size", 17)
+	start_btn = _mk_shop_btn(Vector2(760, 408), Vector2(200, 44), "开始")
 	start_btn.pressed.connect(_start_next_wave)
-	shop_layer.add_child(start_btn)
 	shop_layer.visible = false
+
+func _mk_shop_label(pos: Vector2, w: float, sz: int, col: Color) -> Label:
+	var l := Label.new()
+	l.position = pos
+	l.size = Vector2(w, 26)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.add_theme_font_override("font", _font)
+	l.add_theme_font_size_override("font_size", sz)
+	l.add_theme_color_override("font_color", col)
+	shop_layer.add_child(l)
+	return l
+
+func _mk_shop_btn(pos: Vector2, sz: Vector2, txt: String) -> Button:
+	var b := Button.new()
+	b.position = pos
+	b.size = sz
+	b.text = txt
+	b.add_theme_font_override("font", _font)
+	b.add_theme_font_size_override("font_size", 17)
+	var bsb := StyleBoxFlat.new()
+	bsb.bg_color = Color(0.32, 0.26, 0.16, 0.95)
+	bsb.border_color = Color(0.75, 0.65, 0.4, 1.0)
+	bsb.set_border_width_all(2)
+	bsb.set_corner_radius_all(10)
+	b.add_theme_stylebox_override("normal", bsb)
+	b.add_theme_stylebox_override("hover", bsb)
+	b.add_theme_stylebox_override("pressed", bsb)
+	b.add_theme_stylebox_override("disabled", bsb)
+	shop_layer.add_child(b)
+	return b
 
 func _open_shop() -> void:
 	state = "shop"
@@ -409,35 +449,56 @@ func _refresh_shop(charge := true) -> void:
 		if CAT_DATA_SCRIPT.CATS[id]["rarity"] == "SSR":
 			_ssr_seen = true
 	_shop_update_ui()
+	for i in 3:
+		card_flip[i] = 0.28  # v0.9 翻面动画
 
 func _shop_update_ui() -> void:
 	shop_title.text = "猫咖门口 · 第 %d 波结束 · 鱼干 %d" % [maxi(wave, 0), fish]
 	for i in 3:
 		var id: String = shop_slots[i]
+		var card: Panel = shop_cards[i]
+		var nm: Label = shop_card_names[i]
+		var rl: Label = shop_card_roles[i]
+		var ct: Label = shop_card_costs[i]
+		var st: Label = shop_card_stars[i]
 		var b: Button = shop_btns[i]
 		var ic: TextureRect = shop_icons[i]
 		if id == "":
-			b.text = ""
 			b.disabled = true
 			ic.texture = null
+			nm.text = ""
+			rl.text = ""
+			ct.text = ""
+			st.text = ""
+			card.visible = false
 			continue
+		card.visible = true
+		var conf: Dictionary = CAT_DATA_SCRIPT.CATS[id]
+		var rarity: String = conf["rarity"]
+		var csb: StyleBoxFlat = card.get_theme_stylebox("panel")
+		match rarity:
+			"SSR":
+				csb.border_color = Color(1.0, 0.78, 0.25, 1.0)
+				csb.bg_color = Color(0.2, 0.17, 0.08, 0.95)
+			"SR":
+				csb.border_color = Color(0.45, 0.62, 1.0, 1.0)
+				csb.bg_color = Color(0.09, 0.12, 0.22, 0.95)
+			_:
+				csb.border_color = Color(0.62, 0.62, 0.62, 1.0)
+				csb.bg_color = Color(0.13, 0.14, 0.2, 0.95)
 		var tex_path: String = "res://assets/sprites/cat_" + id + ".png"
 		ic.texture = load(tex_path) if ResourceLoader.exists(tex_path) else null
-		var conf: Dictionary = CAT_DATA_SCRIPT.CATS[id]
-		var cost: int = SHOP_SCRIPT.cat_cost(conf["rarity"])
+		var cost: int = SHOP_SCRIPT.cat_cost(rarity)
 		var owned: int = 0
 		var cu: Variant = null
 		for j in roster.size():
 			if roster[j] == id:
 				owned += 1
 				cu = cat_units[j]
-		var star_txt: String = ""
-		if cu != null and is_instance_valid(cu):
-			star_txt = " ★%d" % cu.star if cu.star > 0 else ""
-		b.text = "%s\n%s · %s\n%d 鱼干%s" % [
-			conf["name"], CAT_DATA_SCRIPT.RARITY_NAMES[conf["rarity"]],
-			"升星" if owned > 0 else "新猫", cost, star_txt,
-		]
+		nm.text = conf["name"]
+		rl.text = "%s · %s" % [CAT_DATA_SCRIPT.ROLE_NAMES[conf["role"]], CAT_DATA_SCRIPT.RARITY_NAMES[rarity]]
+		ct.text = "%d 鱼干 · %s" % [cost, "升星" if owned > 0 else "新猫"]
+		st.text = "★%d" % cu.star if cu != null and is_instance_valid(cu) else ""
 		b.disabled = fish < cost
 	var rc: int = SHOP_SCRIPT.refresh_cost(wave)
 	refresh_btn.text = "刷新 %d 鱼干" % rc
@@ -848,6 +909,21 @@ func _process(delta: float) -> void:
 				f2.store_line("state=%s wave=%d enemies=%d queue=%d hearts=%d fish=%d" % [state, wave, enemies.size(), _spawn_queue.size(), hearts, fish])
 				f2.close()
 	_update_drag()
+	# v0.9 商店卡牌动画：翻面 + SSR 边框微光
+	if shop_layer != null and shop_layer.visible:
+		for i in 3:
+			if card_flip[i] > 0.0:
+				card_flip[i] -= delta
+				var k: float = maxf(card_flip[i] / 0.28, 0.0)
+				var sx: float = sin((1.0 - k) * PI)  # 0→1→0 翻面
+				shop_cards[i].scale = Vector2(maxf(sx, 0.12), 1.0)
+			else:
+				shop_cards[i].scale = Vector2.ONE
+				var id2: String = shop_slots[i] if i < shop_slots.size() else ""
+				if id2 != "" and CAT_DATA_SCRIPT.CATS[id2]["rarity"] == "SSR":
+					var csb2: StyleBoxFlat = shop_cards[i].get_theme_stylebox("panel")
+					var glow: float = 0.72 + 0.28 * sin(Time.get_ticks_msec() / 160.0)
+					csb2.border_color = Color(1.0, 0.78, 0.25, glow)
 	if _shake_t > 0.0:
 		_shake_t -= delta
 		world.position = Vector2(randf_range(-1, 1), randf_range(-1, 1)) * _shake_mag * exp(-_shake_t * 2.0)
