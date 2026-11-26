@@ -12,6 +12,20 @@ const KIND_CONF := {
 	Kind.SHIELD: {"hp": 100.0, "speed": 38.0, "radius": 16.0, "color": Color(0.52, 0.52, 0.58), "fish": 8},
 	Kind.BOSS:   {"hp": 1200.0, "speed": 26.0, "radius": 88.0, "color": Color(0.42, 0.28, 0.20), "fish": 60},
 }
+# 真精灵（assets/sprites/）；不存在则回退几何绘制
+const KIND_SPRITE := {
+	Kind.NORMAL: "enemy_normal",
+	Kind.FAST: "enemy_fast",
+	Kind.FAT: "enemy_fat",
+	Kind.BIG: "enemy_big",
+	Kind.BURROW: "enemy_burrow",
+	Kind.SHIELD: "enemy_shield",
+	Kind.BOSS: "enemy_boss",
+}
+const KIND_SCALE := {
+	Kind.NORMAL: 0.28, Kind.FAST: 0.26, Kind.FAT: 0.44, Kind.BIG: 0.42,
+	Kind.BURROW: 0.30, Kind.SHIELD: 0.38, Kind.BOSS: 1.35,
+}
 
 var kind: int = Kind.NORMAL
 var main: Variant = null
@@ -35,6 +49,9 @@ var _shell_hits: int = 0           # 已受击次数（8 次破壳）
 var _crack_until: float = 0.0      # 破壳后 3s 易伤
 var _summon_timer: float = 10.0    # Boss：召唤周期
 var _burrow_dash_pending: bool = false
+var _sprite: Sprite2D = null        # 真精灵（有则优先显示）
+var _flash: float = 0.0             # 受击闪白
+var _prev_x: float = 0.0            # 用于精灵左右翻转
 
 func setup(p_main: Variant, p_kind: int, p_wave: int) -> void:
 	main = p_main
@@ -46,6 +63,15 @@ func setup(p_main: Variant, p_kind: int, p_wave: int) -> void:
 	fish = conf["fish"]
 	path_points = main.PATH_POINTS
 	_recalc_segs()
+	# 加载真精灵（不存在则几何回退）
+	var tex_path: String = "res://assets/sprites/" + KIND_SPRITE[p_kind] + ".png"
+	if ResourceLoader.exists(tex_path):
+		_sprite = Sprite2D.new()
+		_sprite.texture = load(tex_path)
+		_sprite.scale = Vector2(KIND_SCALE[p_kind], KIND_SCALE[p_kind])
+		_sprite.position = Vector2(0, -16)
+		add_child(_sprite)
+	_prev_x = global_position.x
 	# 平衡性测试后门：DEBUG_HARD 环境变量放大敌人（正常游玩不存在该变量，无影响）
 	if OS.get_environment("DEBUG_HARD") != "":
 		hp *= 10.0
@@ -85,6 +111,7 @@ func stun(duration: float) -> void:
 func knockback(dist: float) -> void:
 	progress = maxf(0.0, progress - dist)
 	global_position = _pos_at(progress)
+	_update_dir()
 
 func take_hit(damage: float) -> void:
 	if _dead:
@@ -92,6 +119,7 @@ func take_hit(damage: float) -> void:
 	var now_ms: float = float(Time.get_ticks_msec())
 	if kind == Kind.BURROW and now_ms < _burrow_until:
 		return  # 潜地无敌
+	_flash = 0.15
 	var dealt: float = damage
 	if kind == Kind.SHIELD:
 		if _shell:
@@ -124,6 +152,7 @@ func _process(delta: float) -> void:
 	if _dead:
 		return
 	var now_ms: float = float(Time.get_ticks_msec())
+	_update_sprite(delta, now_ms)
 	if now_ms < stun_until:
 		queue_redraw()
 		return  # 定身：不移动
@@ -165,15 +194,52 @@ func _process(delta: float) -> void:
 		queue_free()
 		return
 	global_position = _pos_at(progress)
+	_update_dir()
+
+func _update_dir() -> void:
+	if _sprite == null:
+		return
+	var dx: float = global_position.x - _prev_x
+	if absf(dx) > 0.01:
+		_sprite.flip_h = dx < 0.0
+	_prev_x = global_position.x
+
+func _update_sprite(delta: float, now_ms: float) -> void:
+	if _sprite == null:
+		return
+	_flash = maxf(0.0, _flash - delta)
+	var m: Color = Color(1, 1, 1, 1)
+	if kind == Kind.BURROW and now_ms < _burrow_until:
+		m = Color(0.72, 0.66, 0.52, 0.18)  # 潜地：半透明土色
+	elif kind == Kind.SHIELD and not _shell and now_ms < _crack_until:
+		m = Color(1.35, 0.85, 0.5, 1.0)    # 破壳易伤：橙红
+	if _flash > 0.0:
+		m = Color(1.7, 1.7, 1.7, m.a)      # 受击闪白
+	_sprite.modulate = m
 
 func _draw() -> void:
 	var conf: Dictionary = KIND_CONF[kind]
 	var r: float = conf["radius"]
 	var col: Color = conf["color"]
+	var now_ms: float = float(Time.get_ticks_msec())
 	# 钻地鼠潜地中：只画小土堆
-	if kind == Kind.BURROW and float(Time.get_ticks_msec()) < _burrow_until:
+	if kind == Kind.BURROW and now_ms < _burrow_until:
 		draw_circle(Vector2.ZERO, r * 0.6, col.darkened(0.35))
 		draw_circle(Vector2(-3, -2), 2.0, Color(0.95, 0.85, 0.5))
+		return
+	if _sprite != null:
+		# 破壳易伤标记
+		if kind == Kind.SHIELD and not _shell and now_ms < _crack_until:
+			draw_circle(Vector2.ZERO, r * 0.6, Color(0.95, 0.6, 0.25, 0.35))
+		# 定身标记：头顶问号
+		if now_ms < stun_until:
+			draw_circle(Vector2(0, -r - 14.0), r * 0.5, Color(0.95, 0.9, 0.3, 0.85))
+			draw_string(ThemeDB.fallback_font, Vector2(-4.0, -r - 8.0), "?", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.15, 0.12, 0.05))
+		# 血条
+		if hp < max_hp - 0.5:
+			var w: float = r * 2.0
+			draw_rect(Rect2(-w / 2.0, -r - 10.0, w, 4.0), Color(0.15, 0.15, 0.15, 0.7))
+			draw_rect(Rect2(-w / 2.0, -r - 10.0, w * clampf(hp / max_hp, 0.0, 1.0), 4.0), Color(0.95, 0.35, 0.3))
 		return
 	# 尾巴
 	draw_line(Vector2.ZERO, Vector2(-r * 1.6, -r * 0.2), Color(0.85, 0.72, 0.72), 2.0)
@@ -200,8 +266,7 @@ func _draw() -> void:
 	else:
 		draw_circle(Vector2(r * 0.32, -r * 0.15), r * 0.16, Color(0.9, 0.15, 0.12))
 		draw_circle(Vector2(-r * 0.32, -r * 0.15), r * 0.16, Color(0.9, 0.15, 0.12))
-	# 定身标记：头顶问号
-	var now_ms: float = float(Time.get_ticks_msec())
+	# 定身标记：头顶问号（几何回退路径）
 	if now_ms < stun_until:
 		draw_circle(Vector2(0, -r - 14.0), r * 0.5, Color(0.95, 0.9, 0.3, 0.85))
 		draw_string(ThemeDB.fallback_font, Vector2(-4.0, -r - 8.0), "?", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.15, 0.12, 0.05))
