@@ -125,6 +125,19 @@ var tech_row_names: Array[Label] = []
 var tech_row_desc: Array[Label] = []
 var tech_row_btns: Array[Button] = []
 
+# v1.2 装备词条 + 猫咪觉醒
+var awaken_stones: int = 0        # 觉醒石（每局重置，Boss 必掉 1）
+var awaken_lbl: Label
+var reroll_btn: Button            # 商店面板洗练入口
+var awaken_btn: Button            # 商店面板觉醒入口
+var reroll_layer: CanvasLayer
+var awaken_layer: CanvasLayer
+var reroll_rows: Array[Label] = []    # 洗练面板行名
+var reroll_btns: Array[Button] = []   # 洗练面板按钮
+var awaken_rows: Array[Label] = []    # 觉醒面板行名
+var awaken_btns_a: Array[Button] = []
+var awaken_btns_b: Array[Button] = []
+
 # 羁绊
 var _bond_effects: Dictionary = {}
 var _bond_active: Array = []
@@ -364,6 +377,11 @@ func _auto_drive() -> void:
 				var tmax: int = int(TECH_SCRIPT.TECHS[tid]["max_level"])
 				if tl < tmax and bells >= TECH_SCRIPT.cost(tid, tl + 1):
 					_on_tech_press(tid)
+			# v1.2 full 档自动觉醒（满星猫 + 有石头）
+			for i in cat_units.size():
+				var acu: Variant = cat_units[i]
+				if is_instance_valid(acu) and acu.can_awaken() and awaken_stones > 0:
+					_on_awaken(i, "a")
 			_start_next_wave()
 
 func _can_afford_slot(i: int) -> bool:
@@ -381,6 +399,7 @@ func _build_hud() -> void:
 	fish_lbl = _mk_label(Vector2(200, 12), "鱼干 0", 20, Color(1.0, 0.88, 0.5))
 	heart_lbl = _mk_label(Vector2(420, 12), "心 10", 20, Color(1.0, 0.55, 0.55))
 	bell_lbl = _mk_label(Vector2(560, 12), "铃铛 0", 18, Color(1.0, 0.8, 0.3))  # v1.1
+	awaken_lbl = _mk_label(Vector2(720, 12), "觉醒石 0", 18, Color(0.85, 0.7, 1.0))  # v1.2
 	state_lbl = _mk_label(Vector2(540, 46), "", 26, Color(1, 1, 1))
 	state_lbl.size = Vector2(400, 70)
 	state_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -576,6 +595,10 @@ func _start_game() -> void:
 	_tech_levels = {}
 	_tech_effects = {}
 	_hud_bell()
+	# v1.2 每局重置：觉醒石
+	awaken_stones = 0
+	if awaken_lbl != null:
+		awaken_lbl.text = "觉醒石 0"
 
 # ============ v0.8 局外 UI：图鉴页 / 猫咖页 / 换猫面板 ============
 
@@ -931,6 +954,11 @@ func _build_shop() -> void:
 	# v1.1 科技研究入口（第二行按钮）
 	tech_btn = _mk_shop_btn(Vector2(320, 458), Vector2(200, 40), "科技研究 🔔")
 	tech_btn.pressed.connect(_open_tech)
+	# v1.2 洗练 / 觉醒入口
+	reroll_btn = _mk_shop_btn(Vector2(540, 458), Vector2(200, 40), "洗练装备 🔁")
+	reroll_btn.pressed.connect(_open_reroll)
+	awaken_btn = _mk_shop_btn(Vector2(760, 458), Vector2(200, 40), "猫咪觉醒 ✨")
+	awaken_btn.pressed.connect(_open_awaken)
 	shop_layer.visible = false
 
 func _mk_shop_label(pos: Vector2, w: float, sz: int, col: Color) -> Label:
@@ -1117,6 +1145,238 @@ func _on_tech_press(id: String) -> void:
 	_shop_update_ui()
 	_tech_update_ui()
 	_hud_bell()
+
+# ---------- v1.2 装备洗练 + 猫咪觉醒 ----------
+
+func _open_reroll() -> void:
+	sfx_play("pickup")
+	if reroll_layer == null:
+		_build_reroll()
+	_reroll_update_ui()
+	reroll_layer.visible = true
+
+func _close_reroll() -> void:
+	sfx_play("pickup")
+	reroll_layer.visible = false
+
+func _build_reroll() -> void:
+	reroll_layer = CanvasLayer.new()
+	reroll_layer.layer = 32
+	add_child(reroll_layer)
+	var dim := ColorRect.new()
+	dim.position = Vector2.ZERO
+	dim.size = Vector2(1280, 720)
+	dim.color = Color(0.0, 0.0, 0.0, 0.5)
+	reroll_layer.add_child(dim)
+	var panel := Panel.new()
+	panel.position = Vector2(390, 150)
+	panel.size = Vector2(500, 420)
+	var psb := StyleBoxFlat.new()
+	psb.bg_color = Color(0.13, 0.11, 0.07, 0.97)
+	psb.border_color = Color(0.85, 0.72, 0.42, 0.9)
+	psb.set_border_width_all(2)
+	psb.set_corner_radius_all(16)
+	panel.add_theme_stylebox_override("panel", psb)
+	reroll_layer.add_child(panel)
+	var title := Label.new()
+	title.position = Vector2(410, 162)
+	title.size = Vector2(460, 34)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_override("font", _font)
+	title.add_theme_font_size_override("font_size", 24)
+	title.add_theme_color_override("font_color", Color(0.8, 0.7, 1.0))
+	title.text = "洗练装备（%d 存款/次，保留原词条二选一）" % ITEM_SCRIPT.REROLL_COST
+	title.name = "reroll_title"
+	reroll_layer.add_child(title)
+	for i in 6:
+		var ry: float = 210.0 + i * 52.0
+		var nm := Label.new()
+		nm.position = Vector2(410, ry)
+		nm.size = Vector2(380, 26)
+		nm.add_theme_font_override("font", _font)
+		nm.add_theme_font_size_override("font_size", 16)
+		nm.add_theme_color_override("font_color", Color(1, 1, 1))
+		reroll_layer.add_child(nm)
+		reroll_rows.append(nm)
+		var b := Button.new()
+		b.position = Vector2(800, ry - 3)
+		b.size = Vector2(80, 32)
+		b.text = "洗练"
+		b.add_theme_font_override("font", _font)
+		b.add_theme_font_size_override("font_size", 15)
+		b.pressed.connect(_on_reroll.bind(i))
+		reroll_layer.add_child(b)
+		reroll_btns.append(b)
+	var close := Button.new()
+	close.position = Vector2(820, 162)
+	close.size = Vector2(60, 34)
+	close.text = "关闭"
+	close.add_theme_font_override("font", _font)
+	close.pressed.connect(_close_reroll)
+	reroll_layer.add_child(close)
+	reroll_layer.visible = false
+
+func _reroll_update_ui() -> void:
+	if reroll_layer == null:
+		return
+	var title: Label = reroll_layer.get_node("reroll_title")
+	title.text = "洗练装备（%d 存款/次，保留原词条二选一）· 存款 %d" % [ITEM_SCRIPT.REROLL_COST, int(_save.get("money", 0))]
+	for i in 6:
+		var nm: Label = reroll_rows[i]
+		var b: Button = reroll_btns[i]
+		if i < cat_units.size() and is_instance_valid(cat_units[i]) and not cat_units[i].item.is_empty():
+			var cu: Variant = cat_units[i]
+			nm.text = "%s：%s" % [cu.conf["name"], ITEM_SCRIPT.label(cu.item)]
+			b.visible = true
+			b.disabled = int(_save.get("money", 0)) < ITEM_SCRIPT.REROLL_COST
+		else:
+			nm.text = "" if i >= cat_units.size() or not is_instance_valid(cat_units[i]) else "%s：无装备" % cat_units[i].conf["name"]
+			b.visible = false
+
+func _on_reroll(i: int) -> void:
+	if i >= cat_units.size() or not is_instance_valid(cat_units[i]):
+		return
+	var cu: Variant = cat_units[i]
+	if cu.item.is_empty() or int(_save.get("money", 0)) < ITEM_SCRIPT.REROLL_COST:
+		return
+	_save["money"] = int(_save["money"]) - ITEM_SCRIPT.REROLL_COST
+	cu.item["suffixes"] = ITEM_SCRIPT.reroll_suffixes(_item_rng, cu.item)
+	cu.equip(cu.item)  # 触发重算
+	_recompute_bonds()
+	sfx_play("levelup")
+	float_text("%s 的词条重铸了！" % cu.conf["name"], Vector2(640, 320), Color(0.8, 0.7, 1.0), 18, 1.2, -30.0)
+	_reroll_update_ui()
+
+func _open_awaken() -> void:
+	sfx_play("pickup")
+	if awaken_layer == null:
+		_build_awaken()
+	_awaken_update_ui()
+	awaken_layer.visible = true
+
+func _close_awaken() -> void:
+	sfx_play("pickup")
+	awaken_layer.visible = false
+
+func _build_awaken() -> void:
+	awaken_layer = CanvasLayer.new()
+	awaken_layer.layer = 32
+	add_child(awaken_layer)
+	var dim := ColorRect.new()
+	dim.position = Vector2.ZERO
+	dim.size = Vector2(1280, 720)
+	dim.color = Color(0.0, 0.0, 0.0, 0.5)
+	awaken_layer.add_child(dim)
+	var panel := Panel.new()
+	panel.position = Vector2(340, 120)
+	panel.size = Vector2(600, 480)
+	var psb := StyleBoxFlat.new()
+	psb.bg_color = Color(0.13, 0.11, 0.07, 0.97)
+	psb.border_color = Color(0.85, 0.72, 0.42, 0.9)
+	psb.set_border_width_all(2)
+	psb.set_corner_radius_all(16)
+	panel.add_theme_stylebox_override("panel", psb)
+	awaken_layer.add_child(panel)
+	var title := Label.new()
+	title.position = Vector2(360, 132)
+	title.size = Vector2(560, 36)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_override("font", _font)
+	title.add_theme_font_size_override("font_size", 24)
+	title.add_theme_color_override("font_color", Color(0.85, 0.7, 1.0))
+	title.text = "猫咪觉醒（满星猫 + 1 觉醒石）· 觉醒石 %d" % awaken_stones
+	title.name = "awaken_title"
+	awaken_layer.add_child(title)
+	for i in 6:
+		var ry: float = 180.0 + i * 58.0
+		var nm := Label.new()
+		nm.position = Vector2(360, ry)
+		nm.size = Vector2(560, 24)
+		nm.add_theme_font_override("font", _font)
+		nm.add_theme_font_size_override("font_size", 16)
+		nm.add_theme_color_override("font_color", Color(1, 1, 1))
+		awaken_layer.add_child(nm)
+		awaken_rows.append(nm)
+		var ba := Button.new()
+		ba.position = Vector2(360, ry + 24)
+		ba.size = Vector2(270, 26)
+		ba.add_theme_font_override("font", _font)
+		ba.add_theme_font_size_override("font_size", 14)
+		ba.pressed.connect(_on_awaken.bind(i, "a"))
+		awaken_layer.add_child(ba)
+		awaken_btns_a.append(ba)
+		var bb := Button.new()
+		bb.position = Vector2(650, ry + 24)
+		bb.size = Vector2(270, 26)
+		bb.add_theme_font_override("font", _font)
+		bb.add_theme_font_size_override("font_size", 14)
+		bb.pressed.connect(_on_awaken.bind(i, "b"))
+		awaken_layer.add_child(bb)
+		awaken_btns_b.append(bb)
+	var close := Button.new()
+	close.position = Vector2(870, 132)
+	close.size = Vector2(60, 34)
+	close.text = "关闭"
+	close.add_theme_font_override("font", _font)
+	close.pressed.connect(_close_awaken)
+	awaken_layer.add_child(close)
+	awaken_layer.visible = false
+
+func _awaken_update_ui() -> void:
+	if awaken_layer == null:
+		return
+	var title: Label = awaken_layer.get_node("awaken_title")
+	title.text = "猫咪觉醒（满星猫 + 1 觉醒石）· 觉醒石 %d" % awaken_stones
+	var awake_desc: Dictionary = load("res://scripts/cat_data.gd").AWAKEN_DESC
+	for i in 6:
+		var nm: Label = awaken_rows[i]
+		var ba: Button = awaken_btns_a[i]
+		var bb: Button = awaken_btns_b[i]
+		if i < cat_units.size() and is_instance_valid(cat_units[i]):
+			var cu: Variant = cat_units[i]
+			if cu.awaken != "":
+				nm.text = "%s：已觉醒 ✨" % cu.conf["name"]
+				ba.visible = false
+				bb.visible = false
+			elif awake_desc.has(cu.cat_id):
+				nm.text = "%s ★%d" % [cu.conf["name"], cu.star]
+				var d: Dictionary = awake_desc[cu.cat_id]
+				ba.text = "A·%s：%s" % [d["a"]["name"], d["a"]["desc"]]
+				bb.text = "B·%s：%s" % [d["b"]["name"], d["b"]["desc"]]
+				var can: bool = cu.can_awaken() and awaken_stones > 0
+				ba.visible = true
+				bb.visible = true
+				ba.disabled = not can
+				bb.disabled = not can
+			else:
+				nm.text = "%s：觉醒待后续版本" % cu.conf["name"]
+				ba.visible = false
+				bb.visible = false
+		else:
+			nm.text = ""
+			ba.visible = false
+			bb.visible = false
+
+func _on_awaken(i: int, branch: String) -> void:
+	if i >= cat_units.size() or not is_instance_valid(cat_units[i]):
+		return
+	var cu: Variant = cat_units[i]
+	if awaken_stones <= 0 or not cu.can_awaken():
+		return
+	awaken_stones -= 1
+	if awaken_lbl != null:
+		awaken_lbl.text = "觉醒石 %d" % awaken_stones
+	cu.do_awaken(branch)
+	var d: Dictionary = load("res://scripts/cat_data.gd").AWAKEN_DESC[cu.cat_id][branch]
+	# 名牌加觉醒标记
+	var nl: Variant = cu.get_meta("name_lbl")
+	if nl != null and is_instance_valid(nl):
+		nl.text = "★%s · %s" % [CAT_DATA_SCRIPT.CATS[cu.cat_id]["name"], CAT_DATA_SCRIPT.ROLE_NAMES[CAT_DATA_SCRIPT.CATS[cu.cat_id]["role"]]]
+	float_text("%s 觉醒·%s！" % [cu.conf["name"], d["name"]], cu.global_position + Vector2(0, -90), Color(0.9, 0.75, 1.0), 22, 1.6, -36.0)
+	sfx_play("victory")
+	shake(0.4)
+	_awaken_update_ui()
+	_recompute_bonds()
 
 func _refresh_shop(charge := true) -> void:
 	if charge:
@@ -1481,17 +1741,24 @@ func on_enemy_killed(e: Variant) -> void:
 	if game_over:
 		return
 	kills += 1  # v0.9 结算统计
-	var fgain: int = int(round(e.fish * (1.0 + float(_buffs["fish_pct"]))))  # v0.8 鱼池加成
+	# v1.2 招财词条：全队 fish_pct 与设施鱼池叠加
+	var fgain: int = int(round(e.fish * (1.0 + float(_buffs["fish_pct"]) + _suffix_total("fish_pct"))))
 	fish += fgain
-	# v1.1 猫铃铛掉落：精英 1、Boss 3、普通 0.5%
+	# v1.1 猫铃铛掉落：精英 1、Boss 3、普通 0.5% × v1.2 幸运词条倍率
 	if e.kind == 4 or e.kind == 5:
 		bells += 1
 		float_text("铃铛+1", e.global_position + Vector2(0, -34), Color(1.0, 0.8, 0.3), 15, 0.6, -36.0)
 	elif e.kind == 6:
 		bells += 3
-	elif e.kind == 0 and randf() < 0.005:
+	elif e.kind == 0 and randf() < 0.005 * _suffix_total("bell_pct"):
 		bells += 1
 	_hud_bell()
+	# v1.2 觉醒石：Boss 必掉 1 颗
+	if e.kind == 6:
+		awaken_stones += 1
+		float_text("觉醒石+1 ✨", e.global_position + Vector2(0, -50), Color(0.85, 0.7, 1.0), 18, 1.0, -42.0)
+		if awaken_lbl != null:
+			awaken_lbl.text = "觉醒石 %d" % awaken_stones
 	fx_burst(e.global_position, Color(0.85, 0.3, 0.25), 8)
 	float_text("+%d" % fgain, e.global_position + Vector2(0, -16), Color(1.0, 0.85, 0.45), 16, 0.6, -40.0)
 	sfx_play("kill")
@@ -1510,6 +1777,16 @@ func on_enemy_killed(e: Variant) -> void:
 	if not item.is_empty():
 		_grant_item(item, e.global_position)
 	_check_clear()
+
+# v1.2 词条全队汇总（招财/幸运等全局词条）
+func _suffix_total(stat: String) -> float:
+	var total: float = 0.0
+	for cu in cat_units:
+		if is_instance_valid(cu):
+			for suf in cu.item.get("suffixes", []):
+				if suf.get("stat", "") == stat:
+					total += float(suf.get("value", 0.0))
+	return total
 
 # 装备掉落 → 自动装配给随机未装备猫；无猫可装则换鱼干
 func _grant_item(item: Dictionary, pos: Vector2) -> void:
@@ -1556,13 +1833,14 @@ func on_enemy_reached(e: Variant) -> void:
 		hearts = 0
 		_end_game(false)
 
-func heal_heart() -> void:
-	if hearts < MAX_HEARTS:
-		hearts += 1
-		float_text("猫咖 +1 心", CAFE_DOOR + Vector2(0, -90), Color(1.0, 0.7, 0.8), 20, 0.9, -40.0)
-	else:
-		fish += 30
-		float_text("心已满 +30 鱼干", CAFE_DOOR + Vector2(0, -90), Color(1.0, 0.85, 0.45), 20, 0.9, -40.0)
+func heal_heart(n: int = 1) -> void:
+	for i in range(n):
+		if hearts < MAX_HEARTS:
+			hearts += 1
+			float_text("猫咖 +1 心", CAFE_DOOR + Vector2(0, -90), Color(1.0, 0.7, 0.8), 20, 0.9, -40.0)
+		else:
+			fish += 30
+			float_text("心已满 +30 鱼干", CAFE_DOOR + Vector2(0, -90), Color(1.0, 0.85, 0.45), 20, 0.9, -40.0)
 
 # ---------- 技能 ----------
 

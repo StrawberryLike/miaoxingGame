@@ -27,6 +27,8 @@ var _base_dmg: float = 22.0
 var _base_interval: float = 0.75
 var _base_cd: float = 20.0
 var _base_range: float = 210.0
+var _base_max_hp: float = 220.0  # v1.2 词条 hp_pct 重算基准
+var _base_move_speed: float = 160.0
 var slow_on_hit: bool = false
 var _cd_timer: float = 0.0
 var _skill_timer: float = 0.0
@@ -41,12 +43,28 @@ var item: Dictionary = {}    # 装备（v0.7，每猫 1 件）
 var _bond_effects: Dictionary = {}   # 最近一次羁绊效果（equip 时重算用）
 var _regen_timer: float = 0.0
 var down_until: float = 0.0   # 瘫倒状态（>0 时无行动，到时满血复活）
+var awaken: String = ""       # v1.2 觉醒分支（""=未觉醒，"a"/"b"）
+var _fear_until: float = 0.0  # v1.2 夜瞳觉醒B：恐惧领域剩余时间
+var _fear_tick: float = 0.0   # 领域伤害节拍
+var _fear_dmg: float = 0.0    # 领域每跳伤害
 var _sprite: Sprite2D = null   # 真猫精灵（v0.7.5，null=几何回退）
 var _sprite_flash: float = 0.0  # 精灵受击/技能闪烁
 var _lunge: float = 0.0  # 挥爪前倾计时（近战表现）
 var _lunge_dir: Vector2 = Vector2.RIGHT
 var _beam_target: Vector2 = Vector2.INF  # 远程光束目标（_draw 画光柱，INF=无）
 var _beam_t: float = 0.0                # 光束剩余显示时间
+
+# v1.2 破甲：本猫装备破甲词条
+func _pierce() -> float:
+	return _item_bonus("pierce_pct")
+
+# v1.2 觉醒
+func can_awaken() -> bool:
+	return awaken == "" and star >= load("res://scripts/shop_logic.gd").STAR_MAX
+
+func do_awaken(branch: String) -> void:
+	awaken = branch
+	_flash = 1.0
 
 # v0.8 远程施法：命中+目标粒子+光束视觉（无弹体）
 func _do_ranged(t: Variant) -> void:
@@ -96,7 +114,8 @@ func setup(p_main: Variant, p_id: String, spot: Vector2) -> void:
 func _apply_stats() -> void:
 	var mult: float = load("res://scripts/shop_logic.gd").star_mult(star)
 	_base_dmg = conf["atk"] * mult
-	max_hp = conf["hp"] * mult
+	_base_max_hp = conf["hp"] * mult
+	max_hp = _base_max_hp
 	hp = max_hp
 	# v0.8 职业距离（GDD v4 Q3）：猎手 100 / 守护 90 / 治愈 220 / 玄学 260
 	_base_range = load("res://scripts/cat_data.gd").ROLE_ATTACK_RANGE.get(conf.get("role", "hunter"), 100.0)
@@ -115,17 +134,27 @@ func apply_bonds(effects: Dictionary) -> void:
 	var atk_pct: float = effects.get("atk_pct", 0.0) + _item_bonus("atk_pct")
 	var atk_spd_pct: float = effects.get("atk_spd_pct", 0.0) + _item_bonus("atk_spd_pct")
 	var cd_pct: float = effects.get("cd_pct", 0.0) + _item_bonus("cd_pct")
+	var hp_pct: float = effects.get("hp_pct", 0.0) + _item_bonus("hp_pct")
+	var move_pct: float = effects.get("move_spd_pct", 0.0) + _item_bonus("move_spd_pct")
 	dmg = _base_dmg * (1.0 + atk_pct)
 	atk_interval = _base_interval / (1.0 + atk_spd_pct)
 	skill_cd = _base_cd * (1.0 + cd_pct)
+	max_hp = _base_max_hp * (1.0 + hp_pct)
+	hp = mini(hp, max_hp)
+	_move_speed = _base_move_speed * (1.0 + move_pct)
 	atk_range = _base_range * (1.0 + _item_bonus("range_pct"))
 	slow_on_hit = effects.get("slow_on_hit", false)
-	crit_base = effects.get("crit_pct", 0.0)
+	crit_base = effects.get("crit_pct", 0.0) + _item_bonus("crit_pct")
 
 func _item_bonus(stat: String) -> float:
-	if item.is_empty() or item.get("stat", "") != stat:
-		return 0.0
-	return float(item.get("value", 0.0))
+	# v1.2：主属性 + 随机词条累加
+	var total: float = 0.0
+	if not item.is_empty() and item.get("stat", "") == stat:
+		total += float(item.get("value", 0.0))
+	for suf in item.get("suffixes", []):
+		if suf.get("stat", "") == stat:
+			total += float(suf.get("value", 0.0))
+	return total
 
 # ── v0.7 装备 ──
 func equip(it: Dictionary) -> void:
@@ -160,7 +189,14 @@ func _do_attack(dmg_mult: float = 1.0) -> void:
 	var crit_roll: float = crit_base + _buff_crit()
 	var is_crit: bool = randf() < crit_roll
 	var dealt: float = dmg * dmg_mult * (2.0 if is_crit else 1.0)
+	# v1.2 破甲词条：对举盾鼠/Boss 无视护甲（enemy 的 _shell 减伤被穿透）
+	if t.get("_shell") != null and t._shell:
+		dealt *= 1.0 + _pierce()
 	t.take_hit(dealt)
+	# v1.2 嗜血词条：击杀回血
+	var ls: float = _item_bonus("lifesteal")
+	if ls > 0.0 and t.has_method("is_dead") and t.is_dead():
+		hp = mini(hp + ls, max_hp)
 	# v0.8 近战拦截感：命中带小击退（老鼠被猫拍退，攻击窗口变长）
 	if t.has_method("knockback"):
 		t.knockback(14.0)
@@ -215,23 +251,46 @@ func cast_skill() -> void:
 	if sk_mult != 1.0:
 		dmg = old_dmg * sk_mult
 	match sk:
-		"taishan":  # 泰山压顶：全场 dmg×2
+		"taishan":  # 泰山压顶：全场 dmg×2；觉醒A ×3 / 觉醒B 压顶后自身攻速×1.5 5s
+			var t_mult: float = 2.0
+			if awaken == "a":
+				t_mult = 3.0
 			for e in main.enemies:
 				if is_instance_valid(e) and e.has_method("take_hit"):
-					e.take_hit(dmg * 2.0)
+					e.take_hit(dmg * t_mult)
 					main.fx_burst(e.global_position, Color(0.95, 0.8, 0.35), 8)
 			main.shake(0.5)
-			main.float_text("泰山压顶！", global_position + Vector2(0, -60), Color(1.0, 0.85, 0.4))
-		"yekong":  # 夜之恐惧：全场减速 60% 3s + 圈内 dmg×3
+			if awaken == "b":
+				add_buff("atk_spd", 1.5, 5.0)
+				main.float_text("泰山压顶！觉醒·狂战", global_position + Vector2(0, -60), Color(1.0, 0.85, 0.4))
+			else:
+				main.float_text("泰山压顶！", global_position + Vector2(0, -60), Color(1.0, 0.85, 0.4))
+		"yekong":  # 夜之恐惧：全场减速 60% 3s + 圈内 dmg×3；觉醒A 减速80% / 觉醒B 圈内恐惧领域
+			var slow_amt: float = 0.8 if awaken == "a" else 0.6
 			for e in main.enemies:
 				if is_instance_valid(e) and e.has_method("apply_slow"):
-					e.apply_slow(0.6, 3.0)
+					e.apply_slow(slow_amt, 3.0)
 				if is_instance_valid(e) and e.has_method("take_hit") and global_position.distance_to(e.global_position) <= atk_range + 40.0:
 					e.take_hit(dmg * 3.0)
 			_flash = 0.5
-			main.float_text("夜之恐惧！", global_position + Vector2(0, -60), Color(0.6, 0.5, 0.95))
-		"wenrou":  # 温柔之光：回 1 心
-			main.heal_heart()
+			if awaken == "b":
+				_fear_until = float(Time.get_ticks_msec()) + 3000.0
+				_fear_tick = float(Time.get_ticks_msec()) + 500.0
+				_fear_dmg = dmg * 0.3
+				main.float_text("夜之恐惧！觉醒·领域", global_position + Vector2(0, -60), Color(0.6, 0.5, 0.95))
+			else:
+				main.float_text("夜之恐惧！", global_position + Vector2(0, -60), Color(0.6, 0.5, 0.95))
+		"wenrou":  # 温柔之光：回 1 心；觉醒A 回 2 心 / 觉醒B 全队 10s 回血光环
+			if awaken == "a":
+				main.heal_heart(2)
+				main.float_text("温柔之光！觉醒·双倍", global_position + Vector2(0, -60), Color(1.0, 0.8, 0.9))
+			elif awaken == "b":
+				for cu in main.cat_units:
+					if is_instance_valid(cu):
+						cu.add_buff("regen", 1.0, 10.0)
+				main.float_text("温柔之光！觉醒·光环", global_position + Vector2(0, -60), Color(1.0, 0.8, 0.9))
+			else:
+				main.heal_heart()
 			_flash = 0.5
 		"lianhuan":  # 虎子·连环爪：进度最大 3 只各 1.8×dmg
 			var tops: Array = _top_targets(3)
@@ -405,13 +464,25 @@ func _process(delta: float) -> void:
 	_skill_timer = maxf(0.0, _skill_timer - delta)
 	_cd_timer -= delta
 	_beam_t = maxf(0.0, _beam_t - delta)
-	# 回血（羁绊 regen + 装备 regen）
-	var regen_total: float = _bond_effects.get("regen", 0.0) + _item_bonus("regen")
+	# 回血（羁绊 regen + 装备 regen + v1.2 觉醒光环 buff）
+	var regen_total: float = _bond_effects.get("regen", 0.0) + _item_bonus("regen") + _buff_value("regen")
 	if regen_total > 0.0 and not down_until > 0.0:
 		_regen_timer -= delta
 		if _regen_timer <= 0.0:
 			_regen_timer = 1.0
 			hp = minf(max_hp, hp + regen_total)
+	# v1.2 夜瞳觉醒B：恐惧领域——范围内敌人每 0.5s 一跳
+	var now_f: float = float(Time.get_ticks_msec())
+	if now_f < _fear_until and now_f >= _fear_tick:
+		_fear_tick = now_f + 500.0
+		var n_fear: int = 0
+		for e in main.enemies:
+			if is_instance_valid(e) and e.has_method("take_hit") and global_position.distance_to(e.global_position) <= atk_range + 40.0:
+				e.take_hit(_fear_dmg)
+				main.fx_burst(e.global_position, Color(0.55, 0.45, 0.9), 3)
+				n_fear += 1
+		if n_fear > 0:
+			main.sfx_play("hit")
 	# 瘫倒恢复
 	if down_until > 0.0:
 		if float(Time.get_ticks_msec()) >= down_until:
