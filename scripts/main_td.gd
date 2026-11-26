@@ -68,6 +68,10 @@ var _spawn_timer: float = 0.0
 var _shake_t: float = 0.0
 var _shake_mag: float = 6.0
 var _grass: Array = []
+# v0.7.5 场景真背景精灵（AI 生成；路径仍程序绘制保证对齐）
+var _bg_grass: Sprite2D = null
+var _bg_house: Sprite2D = null
+var _bg_hole: Sprite2D = null
 var _sfx_last: Dictionary = {}
 var _auto_mode: String = ""
 var _shot_at: float = 0.0   # SHOT_AT 环境变量：第 N 秒截图后退出（视觉 QA 后门）
@@ -137,14 +141,38 @@ func _ready() -> void:
 	_build_hud()  # 先建 HUD：名牌挂在 hud_layer 上
 	for id in ["daju", "yetong", "yunduo"]:
 		_add_cat_to_roster(id)
+	# v0.7.5 场景真背景（AI 生成：草地/小屋/洞口；不存在则回退程序绘制）
+	if ResourceLoader.exists("res://assets/sprites/bg_grass.png"):
+		_bg_grass = Sprite2D.new()
+		_bg_grass.texture = load("res://assets/sprites/bg_grass.png")
+		_bg_grass.position = Vector2(640, 360)
+		_bg_grass.z_index = -10
+		world.add_child(_bg_grass)
+	if ResourceLoader.exists("res://assets/sprites/bg_hole.png"):
+		_bg_hole = Sprite2D.new()
+		_bg_hole.texture = load("res://assets/sprites/bg_hole.png")
+		_bg_hole.position = PATH_POINTS[0] + Vector2(2, -26)
+		_bg_hole.scale = Vector2(0.5, 0.5)
+		_bg_hole.z_index = 2
+		world.add_child(_bg_hole)
+	if ResourceLoader.exists("res://assets/sprites/bg_house.png"):
+		_bg_house = Sprite2D.new()
+		_bg_house.texture = load("res://assets/sprites/bg_house.png")
+		_bg_house.position = Vector2(1230, 630)
+		_bg_house.scale = Vector2(0.9, 0.9)
+		_bg_house.z_index = 2
+		world.add_child(_bg_house)
 	# 猫咖名牌
 	var sign := Label.new()
-	sign.position = Vector2(1170, 640)
+	sign.position = Vector2(1170, 668)
 	sign.size = Vector2(140, 30)
+	sign.z_index = 3
 	sign.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sign.add_theme_font_override("font", _font)
 	sign.add_theme_font_size_override("font_size", 22)
 	sign.add_theme_color_override("font_color", Color(1.0, 0.95, 0.75))
+	sign.add_theme_color_override("font_outline_color", Color(0.05, 0.05, 0.1, 0.9))
+	sign.add_theme_constant_override("outline_size", 4)
 	sign.text = "猫咖"
 	world.add_child(sign)
 	_build_shop()
@@ -750,7 +778,21 @@ func _process(delta: float) -> void:
 			"shop":
 				pass  # 商店期无限时，等玩家点开始
 	queue_redraw()
+	_update_scene_tint()
 	_refresh_hud()
+
+# 夜色→黎明：AI 场景精灵随天色染色（草地由 _draw 半透明覆盖层处理）
+func _update_scene_tint() -> void:
+	var t: float = clampf((wave - 1.0) / TOTAL_WAVES, 0.0, 1.0)
+	if state == "wave":
+		t = clampf((wave - 0.5) / TOTAL_WAVES, 0.0, 1.0)
+	if _dawn_now > 0.0:
+		t = 1.0
+	var tint: Color = NIGHT_COLOR.lerp(DAWN_COLOR, t)
+	if _bg_house != null:
+		_bg_house.modulate = tint
+	if _bg_hole != null:
+		_bg_hole.modulate = tint
 
 func _refresh_hud() -> void:
 	wave_lbl.text = "第 %d/%d 波" % [maxi(wave, 1), TOTAL_WAVES]
@@ -790,6 +832,18 @@ func _draw() -> void:
 	if _dawn_now > 0.0:
 		t = 1.0  # Boss 已倒：瞬间黎明
 	var bg: Color = NIGHT_COLOR.lerp(DAWN_COLOR, t)
+	if _bg_grass != null:
+		# AI 草地背景：半透明夜色覆盖层（深夜重、黎明轻）
+		draw_rect(Rect2(0, 0, 1280, 720), Color(bg.r, bg.g, bg.b, 0.55 - 0.30 * t))
+		# 小路（画在 AI 草地上）
+		for i in range(PATH_POINTS.size() - 1):
+			var a: Vector2 = PATH_POINTS[i]
+			var b: Vector2 = PATH_POINTS[i + 1]
+			draw_line(a, b, Color(0.45, 0.36, 0.24, 0.85), 46.0)
+		for i in range(PATH_POINTS.size() - 1):
+			draw_line(PATH_POINTS[i], PATH_POINTS[i + 1], Color(0.58, 0.49, 0.34, 0.9), 3.0)
+		return
+	# ---- 无 AI 背景时的程序回退（原实现）----
 	draw_rect(Rect2(0, 0, 1280, 720), bg)
 	for g in _grass:
 		draw_circle(g["pos"], g["size"], g["c"])
