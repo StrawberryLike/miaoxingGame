@@ -1,7 +1,7 @@
 # v0.7 实施清单（技能·梗羁绊·精英·Boss·装备）
 
 > 依据：GDD_v3_吟游之诗式.md（4.3 敌人 / 6.2 羁绊 / 7 装备 + 设计参考笔记三块预研）。
-> 状态：✅ 四问已全部拍板（2026-11-26），动工中。
+> 状态：✅ 已完成交付（2026-11-26）。
 
 ## 1. 范围确认
 
@@ -74,3 +74,12 @@
 - 单测：12 技能各跑通、13 羁绊激活判定、装备属性重算、举盾破壳/钻地行为。
 - headless 三档自动驾驶：passive / skills / full 难度曲线——目标拉开区分度：passive 第 8-10 波灭、skills 险胜（剩 1-3 心）、full 满胜或高心胜。
 - 视觉 QA：Boss 出场演出/装备 UI/技能特效截图分析。
+
+## 6. 完成记录（2026-11-26）
+
+- 提交 6ab18da：cat_data.gd 15 只猫全配技能+skill_cd、SKILL_NAMES；bond.gd 新增 MEME_BONDS 13 个梗羁绊（cats/rarity/coat 三种条件）。
+- 提交 41a8534：cat_unit.gd 12 技能战斗效果（buff 系统+暴击+_top_targets）；enemy_td.gd stun/knockback；main_td.gd 猫咖护盾、技能键 1-8、卡池全 15 只。
+- 提交 8f7f31b：item_data.gd 装备 6 件三品质；enemy_td.gd 精英钻地（免疫减速+潜地无敌+前冲 80px）与举盾（硬壳减伤 90%、8 次破壳、破壳 3s 易伤×2）；Boss 鼠王（第 5/10/15 波压轴、1200 血×波次缩放、每 10s 召唤 3 普通鼠、扣 3 心、出场震屏、死后天色瞬间黎明）；装备掉落（Boss 必掉紫 25%、普通鼠 0.5% 白，自动装配给未穿猫、无猫可装换鱼干 15/30/50）。
+- 单测 5 套全 PASS：test_bond（19 用例）/ test_shop（7）/ test_cat_unit（5）/ test_item（6）/ test_enemy_td（6）。
+- headless 完整局（AUTO_MODE=full）：`win=true hearts=10 fish≈3400 wave=15`，三次 Boss 均生成并击杀（[BOSS] 日志），零脚本错误。
+- 与计划差异：装备掉落自动装配（未做「选择给谁穿」UI，简化范围；无猫可装换鱼干 15/30/50）。猫受伤来源（regen/减伤装备生效前提）暂未实现——猫单位已有 take_damage/瘫倒 3s 复活/回血逻辑，等 v0.8 敌人攻击猫的设计落地后生效。
