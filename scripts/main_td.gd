@@ -77,9 +77,11 @@ var _grass: Array = []
 var _bg_grass: Sprite2D = null
 var _bg_house: Sprite2D = null
 var _bg_hole: Sprite2D = null
+var _has_ai_bg: bool = false  # 新版 AI 战场背景已挂载（_draw 省略程序小屋/草点）
 var _sfx_last: Dictionary = {}
 var _auto_mode: String = ""
 var _shot_at: float = 0.0   # SHOT_AT 环境变量：第 N 秒截图后退出（视觉 QA 后门）
+var _state_dbg_t: int = 0    # STATE_FILE 调试计数器
 var _perf_t: float = 0.0    # PERF_TEST 环境变量：跑 N 秒后打印平均 FPS 退出（性能后门）
 var _perf_frames: int = 0
 var _perf_sum: float = 0.0
@@ -147,9 +149,17 @@ func _ready() -> void:
 	_build_hud()  # 先建 HUD：名牌挂在 hud_layer 上
 	for id in ["daju", "yetong", "yunduo"]:
 		_add_cat_to_roster(id)
-	# v0.8 防守战：背景全程序绘制（旧 AI 草地是小路构图，与本版布局不匹配，暂不挂载；
-	# 新版三洞口+上方基地的 AI 背景图后续生成再接入）
-	if ResourceLoader.exists("res://assets/sprites/bg_hole.png"):
+	# v0.8 防守战背景：优先挂载新版 AI 战场背景（上方小屋+下方三洞口构图，z=-10 全图）；
+	# 挂上后程序绘制的小屋/草点跳过，只保留游戏对齐层（三洞圆/门垫光区）
+	if ResourceLoader.exists("res://assets/sprites/bg_grass.png"):
+		_bg_grass = Sprite2D.new()
+		_bg_grass.texture = load("res://assets/sprites/bg_grass.png")
+		_bg_grass.position = Vector2(640, 360)
+		_bg_grass.centered = true
+		_bg_grass.z_index = -10
+		world.add_child(_bg_grass)
+		_has_ai_bg = true
+	if not _has_ai_bg and ResourceLoader.exists("res://assets/sprites/bg_hole.png"):
 		for hp in HOLE_POS:
 			var h2 := Sprite2D.new()
 			h2.texture = load("res://assets/sprites/bg_hole.png")
@@ -158,7 +168,7 @@ func _ready() -> void:
 			h2.z_index = 2
 			world.add_child(h2)
 		_bg_hole = null  # 三洞口独立精灵（_update_scene_tint 不需要单例）
-	if ResourceLoader.exists("res://assets/sprites/bg_house.png"):
+	if not _has_ai_bg and ResourceLoader.exists("res://assets/sprites/bg_house.png"):
 		_bg_house = Sprite2D.new()
 		_bg_house.texture = load("res://assets/sprites/bg_house.png")
 		_bg_house.position = CAFE_DOOR + Vector2(0, -70)
@@ -740,6 +750,12 @@ func _end_game(win: bool) -> void:
 	state = "over"
 	shop_layer.visible = false
 	print("[RESULT] win=", win, " hearts=", hearts, " fish=", fish, " wave=", wave, " roster=", roster)
+	# 测试后门：结果落盘（RESULT_FILE 环境变量给路径；stdout 在沙箱里会被吞，正常游玩零影响）
+	if OS.get_environment("RESULT_FILE") != "":
+		var f := FileAccess.open(OS.get_environment("RESULT_FILE"), FileAccess.WRITE)
+		if f != null:
+			f.store_line("win=%s hearts=%d fish=%d wave=%d roster=%s" % [win, hearts, fish, wave, str(roster)])
+			f.close()
 	result_lbl.visible = true
 	result_sub.visible = true
 	if win:
@@ -822,6 +838,15 @@ func _process(delta: float) -> void:
 			return
 	if _auto_mode != "" and not game_over:
 		_auto_drive()
+	# 调试后门：STATE_FILE 环境变量=每 60 帧写一次 state/wave/enemies（诊断卡死用，正常游玩零影响）
+	if OS.get_environment("STATE_FILE") != "":
+		_state_dbg_t += 1
+		if _state_dbg_t >= 60:
+			_state_dbg_t = 0
+			var f2 := FileAccess.open(OS.get_environment("STATE_FILE"), FileAccess.WRITE)
+			if f2 != null:
+				f2.store_line("state=%s wave=%d enemies=%d queue=%d hearts=%d fish=%d" % [state, wave, enemies.size(), _spawn_queue.size(), hearts, fish])
+				f2.close()
 	_update_drag()
 	if _shake_t > 0.0:
 		_shake_t -= delta
@@ -908,20 +933,26 @@ func _draw() -> void:
 	if _dawn_now > 0.0:
 		t = 1.0  # Boss 已倒：瞬间黎明
 	var bg: Color = NIGHT_COLOR.lerp(DAWN_COLOR, t)
-	draw_rect(Rect2(0, 0, 1280, 720), bg)
-	for g in _grass:
-		draw_circle(g["pos"], g["size"], g["c"])
-	# 三个老鼠洞口（下方）
+	if _has_ai_bg:
+		# AI 背景自带夜色氛围：只叠一层很淡的夜色→黎明色调
+		draw_rect(Rect2(0, 0, 1280, 720), Color(bg.r, bg.g, bg.b, 0.20 - 0.08 * t))
+	else:
+		draw_rect(Rect2(0, 0, 1280, 720), bg)
+	if not _has_ai_bg:
+		for g in _grass:
+			draw_circle(g["pos"], g["size"], g["c"])
+	# 三个老鼠洞口（下方）——游戏对齐层，AI 背景时仍画（开洞警示位）
 	for hp in HOLE_POS:
 		draw_circle(hp, 26.0, Color(0.05, 0.05, 0.08))
 		draw_arc(hp, 26.0, 0, TAU, 20, Color(0.3, 0.28, 0.24), 3.0)
-	# 猫咖基地（上方中央）：小屋 + 门前光区
+	# 猫咖基地（上方中央）：AI 背景时只画门前光区（小屋已在图里）
 	var door := CAFE_DOOR
-	draw_rect(Rect2(door.x - 90, door.y - 190, 180, 140), Color(0.4, 0.3, 0.2))
-	draw_colored_polygon(PackedVector2Array([
-		Vector2(door.x - 100, door.y - 185), Vector2(door.x + 100, door.y - 185), Vector2(door.x, door.y - 250),
-	]), Color(0.52, 0.3, 0.22))
-	draw_rect(Rect2(door.x - 60, door.y - 150, 28, 28), Color(1.0, 0.85, 0.4))
-	draw_rect(Rect2(door.x + 32, door.y - 150, 28, 28), Color(1.0, 0.85, 0.4))
+	if not _has_ai_bg:
+		draw_rect(Rect2(door.x - 90, door.y - 190, 180, 140), Color(0.4, 0.3, 0.2))
+		draw_colored_polygon(PackedVector2Array([
+			Vector2(door.x - 100, door.y - 185), Vector2(door.x + 100, door.y - 185), Vector2(door.x, door.y - 250),
+		]), Color(0.52, 0.3, 0.22))
+		draw_rect(Rect2(door.x - 60, door.y - 150, 28, 28), Color(1.0, 0.85, 0.4))
+		draw_rect(Rect2(door.x + 32, door.y - 150, 28, 28), Color(1.0, 0.85, 0.4))
 	draw_arc(door, 46.0, 0, TAU, 24, Color(1.0, 0.85, 0.4, 0.5 + 0.3 * sin(Time.get_ticks_msec() / 400.0)), 3.0)
 	draw_circle(door, 40.0, Color(0.5, 0.42, 0.3, 0.35))
