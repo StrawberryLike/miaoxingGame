@@ -34,6 +34,8 @@ static func default_save() -> Dictionary:
 		"stars": {},
 		"guest_cd": {},
 		"games_played": 0,
+		"chapters_unlocked": [1],  # v1.3 已解锁章节（章 1 默认）
+		"chapter": 1,             # v1.3 当前选中章节
 	}
 
 

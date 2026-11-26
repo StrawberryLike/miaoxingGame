@@ -45,9 +45,21 @@ const BOND_SCRIPT := preload("res://scripts/bond.gd")
 const ITEM_SCRIPT := preload("res://scripts/item_data.gd")
 const METADATA_SCRIPT := preload("res://scripts/meta_data.gd")  # v0.8 局外猫咖 meta
 const TECH_SCRIPT := preload("res://scripts/tech_data.gd")  # v1.1 猫铃铛科技树
+const CHAPTER_SCRIPT := preload("res://scripts/chapter_data.gd")  # v1.3 章节数据层
 var _item_rng := RandomNumberGenerator.new()
 var _dawn_now: float = 0.0   # Boss 死后天色瞬间黎明（>0 时 _draw 用全亮）
 var _spam_spawn: bool = false  # SPAM 测试后门：出兵加速
+
+# v1.3 章节系统：当前章节与配置（从 ChapterData 读取，覆盖章 1 默认常量）
+var _chapter_id: int = 1
+var _chapter: Dictionary = {}
+var cafe_door: Vector2 = CAFE_DOOR
+var hole_pos: Array = []
+var default_spots: Array = []
+var chapter_effect: String = ""   # 供 enemy_td/cat_unit 读取场地效果
+var chapter_layer: CanvasLayer     # 章节选择面板
+var chapter_cards: Array[Panel] = []
+var chapter_btns: Array[Button] = []
 
 var world: Node2D
 var enemy_layer: Node2D
@@ -146,6 +158,7 @@ var _bond_active: Array = []
 var skill_btns: Array[Button] = []     # v0.9 底部技能圆头像按钮（点击=放技能）
 var skill_cds: Array[ProgressBar] = [] # 按钮下冷却条
 var _banner_t: float = 0.0             # 波次横幅弹跳动画剩余时间
+var _pool_tick: float = 0.0            # v1.3 公园水池回血计时
 var _font: SystemFont
 var wave_lbl: Label
 var fish_lbl: Label
@@ -176,6 +189,17 @@ func _ready() -> void:
 	_buffs = METADATA_SCRIPT.facility_buffs(_save)
 	_pool = METADATA_SCRIPT.pool(_save)
 	slots_cap = mini(3 + int(_buffs["slots_bonus"]), 8)
+	# v1.3 章节系统：加载当前章节配置（CHAPTER 环境变量测试后门；默认从存档读已解锁最后一章）
+	var chap_env: int = OS.get_environment("CHAPTER").to_int()
+	if chap_env > 0:
+		_chapter_id = chap_env
+	elif _save.has("chapter"):
+		_chapter_id = int(_save["chapter"])
+	_chapter = CHAPTER_SCRIPT.get_chapter(_chapter_id)
+	cafe_door = _chapter["cafe_door"]
+	hole_pos = _chapter["spawn_holes"].duplicate()
+	default_spots = _chapter["cat_spots"].duplicate()
+	chapter_effect = _chapter["effect"]
 	# v0.9 lo-fi BGM（程序合成 32s 循环，菜单+战斗共用一首）
 	if ResourceLoader.exists("res://assets/music/night_bgm.wav"):
 		_bgm = AudioStreamPlayer.new()
@@ -216,9 +240,16 @@ func _ready() -> void:
 			var cu0: Variant = cat_units[_k % cat_units.size()]
 			if is_instance_valid(cu0):
 				cu0.equip(it)
-	# v0.8 防守战背景：优先挂载新版 AI 战场背景（上方小屋+下方三洞口构图，z=-10 全图）；
-	# 挂上后程序绘制的小屋/草点跳过，只保留游戏对齐层（三洞圆/门垫光区）
-	if ResourceLoader.exists("res://assets/sprites/bg_grass.png"):
+	# v1.3 章节背景：章 2-4 用整张章节背景大图；章 1 沿用 bg_grass 旧背景（上方小屋+下方三洞口构图）
+	if _chapter_id >= 2 and ResourceLoader.exists("res://assets/sprites/" + str(_chapter["bg"]) + ".png"):
+		_bg_grass = Sprite2D.new()
+		_bg_grass.texture = load("res://assets/sprites/" + str(_chapter["bg"]) + ".png")
+		_bg_grass.position = Vector2(640, 360)
+		_bg_grass.centered = true
+		_bg_grass.z_index = -10
+		world.add_child(_bg_grass)
+		_has_ai_bg = true
+	elif ResourceLoader.exists("res://assets/sprites/bg_grass.png"):
 		_bg_grass = Sprite2D.new()
 		_bg_grass.texture = load("res://assets/sprites/bg_grass.png")
 		_bg_grass.position = Vector2(640, 360)
@@ -227,7 +258,7 @@ func _ready() -> void:
 		world.add_child(_bg_grass)
 		_has_ai_bg = true
 	if not _has_ai_bg and ResourceLoader.exists("res://assets/sprites/bg_hole.png"):
-		for hp in HOLE_POS:
+		for hp in hole_pos:
 			var h2 := Sprite2D.new()
 			h2.texture = load("res://assets/sprites/bg_hole.png")
 			h2.position = hp + Vector2(0, 24)
@@ -238,13 +269,13 @@ func _ready() -> void:
 	if not _has_ai_bg and ResourceLoader.exists("res://assets/sprites/bg_house.png"):
 		_bg_house = Sprite2D.new()
 		_bg_house.texture = load("res://assets/sprites/bg_house.png")
-		_bg_house.position = CAFE_DOOR + Vector2(0, -70)
+		_bg_house.position = cafe_door + Vector2(0, -70)
 		_bg_house.scale = Vector2(0.9, 0.9)
 		_bg_house.z_index = 2
 		world.add_child(_bg_house)
 	# 猫咖名牌
 	var sign := Label.new()
-	sign.position = CAFE_DOOR + Vector2(-70, -168)
+	sign.position = cafe_door + Vector2(-70, -168)
 	sign.size = Vector2(140, 30)
 	sign.z_index = 3
 	sign.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -273,19 +304,25 @@ func _ready() -> void:
 		_open_reroll()
 	elif shot_ui == "awaken":
 		_open_awaken()
+	elif shot_ui == "chapters":
+		_open_chapters()
 	# WARP_WAVE 测试后门：直接跳到第 N 波（跳过 intro 与前置波次，配 SHOT_AT 短时截图用）
 	var warp_w: int = OS.get_environment("WARP_WAVE").to_int()
 	_spam_spawn = OS.get_environment("SPAM") != ""
 	if warp_w > 0:
 		fish += 30 * warp_w
 		_start_wave(warp_w)
+	# v1.3 章节选择后 reload 自动开局
+	if _pending_start:
+		_pending_start = false
+		call_deferred("_start_game")
 
 # ---------- 阵容与羁绊 ----------
 
 func _add_cat_to_roster(id: String) -> void:
 	var cu: Variant = CAT_UNIT_SCRIPT.new()
 	world.add_child(cu)
-	cu.setup(self, id, DEFAULT_SPOTS[roster.size()])
+	cu.setup(self, id, default_spots[roster.size()])
 	roster.append(id)
 	cat_units.append(cu)
 	# 猫名牌（挂在 HUD 层：永远浮在世界之上，不受战斗特效/半透明面板压暗）
@@ -544,7 +581,7 @@ func _build_menu() -> void:
 	menu_layer.add_child(sub)
 	# 三按钮（v0.8 激活图鉴/猫咖）
 	var start_b := _mk_menu_btn(Vector2(490, 330), "开始守夜")
-	start_b.pressed.connect(_start_game)
+	start_b.pressed.connect(_open_chapters)  # v1.3：先选章节
 	var dex_b := _mk_menu_btn(Vector2(490, 410), "猫咪图鉴")
 	dex_b.pressed.connect(_open_book)
 	var cafe_b := _mk_menu_btn(Vector2(490, 490), "经营猫咖")
@@ -603,6 +640,111 @@ func _start_game() -> void:
 	awaken_stones = 0
 	if awaken_lbl != null:
 		awaken_lbl.text = "觉醒石 0"
+	# v1.3 章名显示进 intro
+	if state_lbl != null:
+		state_lbl.text = "第 %s 章 · %s" % ["一二三四"[_chapter_id - 1] if _chapter_id <= 4 else str(_chapter_id), _chapter["name"]]
+
+# ============ v1.3 章节选择面板 ============
+
+static var _pending_start: bool = false  # 选章后 reload 自动开局的跨实例标记
+
+func _open_chapters() -> void:
+	sfx_play("pickup")
+	if chapter_layer == null:
+		_build_chapters()
+	chapter_layer.visible = true
+
+func _close_chapters() -> void:
+	sfx_play("pickup")
+	chapter_layer.visible = false
+
+func _build_chapters() -> void:
+	chapter_layer = CanvasLayer.new()
+	chapter_layer.layer = 31
+	add_child(chapter_layer)
+	var panel := Panel.new()
+	panel.position = Vector2(190, 150)
+	panel.size = Vector2(900, 420)
+	var psb := StyleBoxFlat.new()
+	psb.bg_color = Color(0.07, 0.08, 0.13, 0.94)
+	psb.border_color = Color(0.75, 0.65, 0.4, 0.9)
+	psb.set_border_width_all(2)
+	psb.set_corner_radius_all(16)
+	panel.add_theme_stylebox_override("panel", psb)
+	chapter_layer.add_child(panel)
+	var title := Label.new()
+	title.position = Vector2(190, 170)
+	title.size = Vector2(900, 40)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_override("font", _font)
+	title.add_theme_font_size_override("font_size", 26)
+	title.add_theme_color_override("font_color", Color(1.0, 0.88, 0.5))
+	title.text = "选择章节"
+	chapter_layer.add_child(title)
+	var unlocked: Array = _save.get("chapters_unlocked", [1])
+	for i in CHAPTER_SCRIPT.chapter_count():
+		var ch: Dictionary = CHAPTER_SCRIPT.get_chapter(i + 1)
+		var locked: bool = not unlocked.has(i + 1)
+		var card := Panel.new()
+		card.position = Vector2(230 + i * 215, 240)
+		card.size = Vector2(185, 190)
+		var csb := StyleBoxFlat.new()
+		if locked:
+			csb.bg_color = Color(0.12, 0.12, 0.16, 0.9)
+			csb.border_color = Color(0.35, 0.35, 0.4, 1.0)
+		else:
+			csb.bg_color = Color(0.25, 0.2, 0.12, 0.95)
+			csb.border_color = Color(0.85, 0.72, 0.42, 1.0)
+		csb.set_border_width_all(2)
+		csb.set_corner_radius_all(12)
+		card.add_theme_stylebox_override("panel", csb)
+		chapter_layer.add_child(card)
+		chapter_cards.append(card)
+		# 章背景图（有图则用，无图深色底）
+		var img := TextureRect.new()
+		img.position = Vector2(10, 10)
+		img.size = Vector2(165, 100)
+		img.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		img.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		if ResourceLoader.exists("res://assets/sprites/" + str(ch["bg"]) + ".png"):
+			img.texture = load("res://assets/sprites/" + str(ch["bg"]) + ".png")
+		card.add_child(img)
+		var nm := Label.new()
+		nm.position = Vector2(0, 116)
+		nm.size = Vector2(185, 26)
+		nm.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		nm.add_theme_font_override("font", _font)
+		nm.add_theme_font_size_override("font_size", 18)
+		nm.add_theme_color_override("font_color", Color(0.6, 0.6, 0.65) if locked else Color(1.0, 0.95, 0.8))
+		nm.text = "第%d章 %s" % [i + 1, ch["name"]]
+		card.add_child(nm)
+		var bt := Button.new()
+		bt.position = Vector2(15, 150)
+		bt.size = Vector2(155, 30)
+		bt.text = "🔒 未解锁" if locked else "进入"
+		bt.disabled = locked
+		bt.add_theme_font_override("font", _font)
+		bt.add_theme_font_size_override("font_size", 15)
+		if not locked:
+			bt.pressed.connect(_pick_chapter.bind(i + 1))
+		card.add_child(bt)
+		chapter_btns.append(bt)
+	var close_b := Button.new()
+	close_b.position = Vector2(590, 455)
+	close_b.size = Vector2(100, 36)
+	close_b.text = "关闭"
+	close_b.add_theme_font_override("font", _font)
+	close_b.add_theme_font_size_override("font_size", 16)
+	close_b.pressed.connect(_close_chapters)
+	chapter_layer.add_child(close_b)
+	chapter_layer.visible = false
+
+func _pick_chapter(id: int) -> void:
+	sfx_play("pickup")
+	_save["chapter"] = id
+	METADATA_SCRIPT.save_game(_save)
+	_pending_start = true
+	get_tree().reload_current_scene()
 
 # ============ v0.8 局外 UI：图鉴页 / 猫咖页 / 换猫面板 ============
 
@@ -1493,7 +1635,7 @@ func _buy_slot(i: int) -> void:
 		fish -= cost
 		_add_cat_to_roster(id)
 		float_text("%s 加入猫咖！" % conf["name"], Vector2(640, 330), Color(1.0, 0.9, 0.4), 20, 1.0, -40.0)
-		fx_burst(DEFAULT_SPOTS[roster.size() - 1], Color(1.0, 0.9, 0.5), 12)
+		fx_burst(default_spots[roster.size() - 1], Color(1.0, 0.9, 0.5), 12)
 		sfx_play("pickup")
 		shop_slots[i] = ""
 	_recompute_bonds()
@@ -1575,7 +1717,7 @@ func _do_swap(j: int) -> void:
 		_close_swap()
 		return
 	fish -= cost
-	var home: Vector2 = cu.home if is_instance_valid(cu) else DEFAULT_SPOTS[j]
+	var home: Vector2 = cu.home if is_instance_valid(cu) else default_spots[j]
 	# 下场旧猫
 	if is_instance_valid(cu):
 		var nl: Variant = cu.get_meta("name_lbl")
@@ -1705,30 +1847,41 @@ func _spawn_one(force_kind: int = -1, p_wave: int = -1) -> void:
 	var kind: int = _spawn_queue.pop_back() if (force_kind < 0 and not _spawn_queue.is_empty()) else force_kind
 	var e: Variant = ENEMY_SCRIPT.new()
 	enemy_layer.add_child(e)
-	# v0.8 防守战：洞口渐进——前 2 波正下、3/4 波单边、第 5 波起三洞齐开（Boss 固定正下）
-	var spawn_pos: Vector2 = HOLE_POS[1]
+	# v0.8 防守战：洞口渐进——前 2 波正下、3/4 波单边、第 5 波起全洞齐开（Boss 固定正下）
+	# v1.3 章节：洞口数组按章节配置（2/3/4 洞），洞口径渐进规则保持「波数比例」
+	var n_holes: int = hole_pos.size()
+	var spawn_pos: Vector2 = hole_pos[0] if n_holes > 0 else Vector2(640.0, 690.0)
 	if kind != 6:
-		var pool: Array = [1]
-		if wave == 3:
+		var pool: Array = [0]
+		if wave == 3 and n_holes >= 2:
 			pool = [0, 1]
-		elif wave == 4:
+		elif wave == 4 and n_holes >= 3:
 			pool = [1, 2]
 		elif wave >= 5:
-			pool = [0, 1, 2]
-		spawn_pos = HOLE_POS[pool[randi_range(0, pool.size() - 1)]]
+			pool = range(n_holes)
+		spawn_pos = hole_pos[pool[randi_range(0, pool.size() - 1)]]
 	e.setup(self, kind, p_wave if p_wave >= 0 else wave, spawn_pos)
+	# v1.3 章节 Boss：按 _chapter["boss"] 配置覆盖数值与名牌
+	if kind == 6:
+		e.boss_id = _chapter["boss"]
+		var bc: Dictionary = CHAPTER_SCRIPT.BOSSES.get(e.boss_id, CHAPTER_SCRIPT.BOSSES["shuwang"])
+		e.boss_name = bc["name"]
+		e.hp = float(bc["hp"]) * (1.0 + wave * 0.06)
+		e.max_hp = e.hp
+		e.base_speed = float(bc["speed"])
 	enemies.append(e)
 	if kind == 6:
 		shake(0.8)
-		float_text("鼠王来袭！！", Vector2(640, 160), Color(1.0, 0.4, 0.25), 34, 1.5, -30.0)
+		var boss_name: String = CHAPTER_SCRIPT.BOSSES[_chapter["boss"]]["name"]
+		float_text("%s来袭！！" % boss_name, Vector2(640, 160), Color(1.0, 0.4, 0.25), 34, 1.5, -30.0)
 		sfx_play("hurt")
-		print("[BOSS] wave=%d spawned" % wave)
+		print("[BOSS] wave=%d spawned boss=%s" % [wave, _chapter["boss"]])
 
 func _wave_clear() -> void:
 	fish += 5 * wave
 	float_text("波次奖励 +%d 鱼干" % (5 * wave), Vector2(640, 200), Color(1.0, 0.85, 0.45), 22, 1.2, -30.0)
 	sfx_play("levelup")
-	if wave >= TOTAL_WAVES:
+	if wave >= int(_chapter["waves"]):
 		_end_game(true)
 	else:
 		_apply_interest()  # v1.1 存款利息
@@ -1841,10 +1994,10 @@ func heal_heart(n: int = 1) -> void:
 	for i in range(n):
 		if hearts < MAX_HEARTS:
 			hearts += 1
-			float_text("猫咖 +1 心", CAFE_DOOR + Vector2(0, -90), Color(1.0, 0.7, 0.8), 20, 0.9, -40.0)
+			float_text("猫咖 +1 心", cafe_door + Vector2(0, -90), Color(1.0, 0.7, 0.8), 20, 0.9, -40.0)
 		else:
 			fish += 30
-			float_text("心已满 +30 鱼干", CAFE_DOOR + Vector2(0, -90), Color(1.0, 0.85, 0.45), 20, 0.9, -40.0)
+			float_text("心已满 +30 鱼干", cafe_door + Vector2(0, -90), Color(1.0, 0.85, 0.45), 20, 0.9, -40.0)
 
 # ---------- 技能 ----------
 
@@ -1939,10 +2092,20 @@ func _end_game(win: bool) -> void:
 		else:
 			guest_txt = "\n客人「%s」来了：%s → 没见到想看的猫，下次再来" % [ck["name"], ck["desc"]]
 	METADATA_SCRIPT.save_game(_save)
+	# v1.3 章节解锁：通关后解锁下一章
+	var chapter_txt: String = ""
+	if win and _chapter_id < CHAPTER_SCRIPT.chapter_count():
+		var unlocked: Array = _save.get("chapters_unlocked", [1])
+		var next_ch: int = _chapter_id + 1
+		if not unlocked.has(next_ch):
+			unlocked.append(next_ch)
+			_save["chapters_unlocked"] = unlocked
+			METADATA_SCRIPT.save_game(_save)
+			chapter_txt = "\n✨ 新章节解锁：%s！" % CHAPTER_SCRIPT.get_chapter(next_ch)["name"]
 	if win:
 		result_lbl.text = "守到天亮！"
 		result_lbl.add_theme_color_override("font_color", Color(1.0, 0.9, 0.6))
-		result_sub.text = "猫咪们保住了猫咖！\n波次 %d/15 · 击杀 %d 只 · 赚 %d 鱼干\n结算入账 +%d（存款 %d）%s\n（按 R 或点按钮再守一夜）" % [wave, kills, fish, income, _save["money"], guest_txt]
+		result_sub.text = "猫咪们保住了猫咖！\n波次 %d/15 · 击杀 %d 只 · 赚 %d 鱼干\n结算入账 +%d（存款 %d）%s%s\n（按 R 或点按钮再守一夜）" % [wave, kills, fish, income, _save["money"], guest_txt, chapter_txt]
 		sfx_play("victory")
 	else:
 		result_lbl.text = "猫咖失守……"
@@ -2029,6 +2192,17 @@ func _process(delta: float) -> void:
 				f2.store_line("state=%s wave=%d enemies=%d queue=%d hearts=%d fish=%d" % [state, wave, enemies.size(), _spawn_queue.size(), hearts, fish])
 				f2.close()
 	_update_drag()
+	# v1.3 场地效果：公园水池回血（pool_regen）
+	if chapter_effect == "pool_regen" and (state == "wave" or state == "shop") and not game_over:
+		_pool_tick += delta
+		if _pool_tick >= 1.0:
+			_pool_tick = 0.0
+			var pp: Vector2 = CHAPTER_SCRIPT.EFFECTS["pool_regen"]["pool_pos"]
+			var pr: float = float(CHAPTER_SCRIPT.EFFECTS["pool_regen"]["pool_radius"])
+			for cu in cat_units:
+				if is_instance_valid(cu) and cu.global_position.distance_to(pp) <= pr:
+					cu.heal(1.0)
+					fx_burst(cu.global_position, Color(0.4, 0.75, 0.9), 3)
 	# v0.9 波次横幅弹跳动画
 	if _banner_t > 0.0:
 		_banner_t -= delta
@@ -2084,9 +2258,10 @@ func _process(delta: float) -> void:
 
 # 夜色→黎明：仅草地覆盖层渐变；小屋/洞口不再染色（保持亮堂，见设计参考笔记画面反馈④）
 func _update_scene_tint() -> void:
-	var t: float = clampf((wave - 1.0) / TOTAL_WAVES, 0.0, 1.0)
+	var total_w: int = int(_chapter["waves"])
+	var t: float = clampf((wave - 1.0) / float(total_w), 0.0, 1.0)
 	if state == "wave":
-		t = clampf((wave - 0.5) / TOTAL_WAVES, 0.0, 1.0)
+		t = clampf((wave - 0.5) / float(total_w), 0.0, 1.0)
 	if _dawn_now > 0.0:
 		t = 1.0
 	var tint: Color = Color.WHITE.lerp(Color(0.9, 0.94, 1.0), 0.0)  # 小屋/洞口常亮
@@ -2097,7 +2272,7 @@ func _update_scene_tint() -> void:
 
 func _refresh_hud() -> void:
 	hud_layer.visible = state != "menu"  # v0.9 主菜单时隐藏游戏 HUD
-	wave_lbl.text = "第 %d/%d 波" % [maxi(wave, 1), TOTAL_WAVES]
+	wave_lbl.text = "第 %d/%d 波" % [maxi(wave, 1), int(_chapter["waves"])]
 	fish_lbl.text = "鱼干 %d" % fish
 	heart_lbl.text = "心 %d" % hearts
 	bell_lbl.text = "铃铛 %d" % bells  # v1.1
@@ -2150,9 +2325,10 @@ func _refresh_hud() -> void:
 		intro_lbl.text = "布防时间：%d 秒\n\n左键拖拽猫咪，摆出你的阵型！\n（治疗猫放中间，近战挡洞口方向）" % int(maxf(prep_timer, 0.0) + 0.99)
 
 func _draw() -> void:
-	var t: float = clampf((wave - 1.0) / TOTAL_WAVES, 0.0, 1.0)
+	var total_w: int = int(_chapter["waves"])
+	var t: float = clampf((wave - 1.0) / float(total_w), 0.0, 1.0)
 	if state == "wave":
-		t = clampf((wave - 0.5) / TOTAL_WAVES, 0.0, 1.0)
+		t = clampf((wave - 0.5) / float(total_w), 0.0, 1.0)
 	if _dawn_now > 0.0:
 		t = 1.0  # Boss 已倒：瞬间黎明
 	var bg: Color = NIGHT_COLOR.lerp(DAWN_COLOR, t)
@@ -2164,12 +2340,12 @@ func _draw() -> void:
 	if not _has_ai_bg:
 		for g in _grass:
 			draw_circle(g["pos"], g["size"], g["c"])
-	# 三个老鼠洞口（下方）——游戏对齐层，AI 背景时仍画（开洞警示位）
-	for hp in HOLE_POS:
+	# 老鼠洞口（下方，按章节数量）——游戏对齐层，AI 背景时仍画（开洞警示位）
+	for hp in hole_pos:
 		draw_circle(hp, 26.0, Color(0.05, 0.05, 0.08))
 		draw_arc(hp, 26.0, 0, TAU, 20, Color(0.3, 0.28, 0.24), 3.0)
 	# 猫咖基地（上方中央）：AI 背景时只画门前光区（小屋已在图里）
-	var door := CAFE_DOOR
+	var door := cafe_door
 	if not _has_ai_bg:
 		draw_rect(Rect2(door.x - 90, door.y - 190, 180, 140), Color(0.4, 0.3, 0.2))
 		draw_colored_polygon(PackedVector2Array([

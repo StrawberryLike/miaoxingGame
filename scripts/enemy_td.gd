@@ -61,8 +61,14 @@ func setup(p_main: Variant, p_kind: int, p_wave: int, p_spawn: Vector2 = Vector2
 	max_hp = hp
 	base_speed = conf["speed"]
 	fish = conf["fish"]
-	# v0.8 防守战：出生洞口 → 猫咖门前（两点直线，不再沿小路）
-	var target: Vector2 = main.CAFE_DOOR if is_instance_valid(main) and "CAFE_DOOR" in main else Vector2(640.0, 130.0)
+	# v0.8 防守战：出生洞口 → 猫咖门前（两点直线，不再沿小路）；v1.3 章节门改为 cafe_door 变量
+	var target: Vector2
+	if is_instance_valid(main) and "cafe_door" in main:
+		target = main.cafe_door
+	elif is_instance_valid(main) and "CAFE_DOOR" in main:
+		target = main.CAFE_DOOR
+	else:
+		target = Vector2(640.0, 130.0)
 	path_points = PackedVector2Array([p_spawn, target])
 	_recalc_segs()
 	# 加载真精灵（不存在则几何回退）
@@ -79,6 +85,13 @@ func setup(p_main: Variant, p_kind: int, p_wave: int, p_spawn: Vector2 = Vector2
 		hp *= 10.0
 		max_hp = hp
 		base_speed = conf["speed"] * 1.6
+	# v1.3 章节场地效果（main._chapter 配置）
+	if is_instance_valid(main) and "chapter_effect" in main:
+		match main.chapter_effect:
+			"mouse_speed_20":
+				base_speed *= 1.2
+			"snow_slow":
+				apply_slow(0.15, 999999.0)  # 全程减速（雪地）
 
 func _recalc_segs() -> void:
 	_seg_lens.clear()
@@ -175,16 +188,11 @@ func _process(delta: float) -> void:
 		else:
 			queue_redraw()
 			return  # 潜地中：不动
-	# Boss 召唤
+	# Boss 机制（v1.3 章节专属，按 boss_id 分流）
 	if kind == Kind.BOSS:
 		_summon_timer -= delta
 		if _summon_timer <= 0.0:
-			_summon_timer = 10.0
-			if is_instance_valid(main) and main.has_method("_spawn_one"):
-				for i in 3:
-					main._spawn_one(Kind.NORMAL, main.wave)
-				if main.has_method("float_text"):
-					main.float_text("鼠王召唤了小弟！", Vector2(640, 300), Color(0.9, 0.5, 0.3), 20, 1.0, -40.0)
+			_boss_act()
 	if now_ms > slow_until:
 		slow_power = 0.0
 	var speed: float = base_speed * (1.0 - slow_power)
@@ -205,6 +213,64 @@ func _update_dir() -> void:
 	if absf(dx) > 0.01:
 		_sprite.flip_h = dx < 0.0
 	_prev_x = global_position.x
+
+# v1.3 Boss 行为（按 boss_id）：shuwang 召唤 3 普通 / lajiche 冲撞+2 快鼠 / wuyawang 轰炸猫+4 小乌鸦 / xuebengshou 碾压+3 举盾
+var boss_id: String = "shuwang"
+var boss_name: String = "鼠王"
+
+func _boss_act() -> void:
+	if not (is_instance_valid(main) and main.has_method("_spawn_one")):
+		return
+	match boss_id:
+		"lajiche":
+			_summon_timer = 8.0
+			# 直线冲撞：progress 突进 300px（撞飞路径附近的猫不实现碰撞，仅突进+震屏）
+			progress += 300.0
+			if main.has_method("shake"):
+				main.shake(0.5)
+			for i in 2:
+				main._spawn_one(Kind.FAST, main.wave)
+			if main.has_method("float_text"):
+				main.float_text("垃圾车鼠 全速冲撞！", Vector2(640, 300), Color(0.75, 0.6, 0.35), 20, 1.0, -40.0)
+		"wuyawang":
+			_summon_timer = 12.0
+			# 俯冲轰炸：随机 3 只猫各受 10 伤
+			var targets: Array = []
+			if "cat_units" in main:
+				for cu in main.cat_units:
+					if is_instance_valid(cu):
+						targets.append(cu)
+			var rng := RandomNumberGenerator.new()
+			rng.randomize()
+			for i in mini(3, targets.size()):
+				var cu2: Variant = targets[rng.randi_range(0, targets.size() - 1)]
+				if cu2.has_method("take_damage"):
+					cu2.take_damage(10.0)
+				if main.has_method("fx_burst"):
+					main.fx_burst(cu2.global_position, Color(0.35, 0.3, 0.5), 8)
+			for i in 4:
+				main._spawn_one(Kind.NORMAL, main.wave)
+			if main.has_method("float_text"):
+				main.float_text("乌鸦王 俯冲轰炸！", Vector2(640, 300), Color(0.6, 0.5, 0.8), 20, 1.0, -40.0)
+		"xuebengshou":
+			_summon_timer = 10.0
+			# 滚雪球：全场猫各受 8 伤（碾压）
+			if "cat_units" in main:
+				for cu in main.cat_units:
+					if is_instance_valid(cu) and cu.has_method("take_damage"):
+						cu.take_damage(8.0)
+						if main.has_method("fx_burst"):
+							main.fx_burst(cu.global_position, Color(0.85, 0.9, 1.0), 6)
+			for i in 3:
+				main._spawn_one(Kind.SHIELD, main.wave)
+			if main.has_method("float_text"):
+				main.float_text("雪崩兽 滚来雪球！", Vector2(640, 300), Color(0.8, 0.9, 1.0), 20, 1.0, -40.0)
+		_:
+			_summon_timer = 10.0
+			for i in 3:
+				main._spawn_one(Kind.NORMAL, main.wave)
+			if main.has_method("float_text"):
+				main.float_text("%s召唤了小弟！" % boss_name, Vector2(640, 300), Color(0.9, 0.5, 0.3), 20, 1.0, -40.0)
 
 func _update_sprite(delta: float, now_ms: float) -> void:
 	if _sprite == null:
@@ -239,7 +305,7 @@ func _draw() -> void:
 			draw_string(ThemeDB.fallback_font, Vector2(-4.0, -r - 8.0), "?", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.15, 0.12, 0.05))
 		_draw_hp_bar(r)
 		if kind == Kind.BOSS:
-			draw_string(ThemeDB.fallback_font, Vector2(-r, -r - 22.0), "鼠王", HORIZONTAL_ALIGNMENT_CENTER, r * 2.0, 12, Color(1.0, 0.85, 0.4))
+			draw_string(ThemeDB.fallback_font, Vector2(-r, -r - 22.0), boss_name, HORIZONTAL_ALIGNMENT_CENTER, r * 2.0, 12, Color(1.0, 0.85, 0.4))
 		return
 	# 尾巴
 	draw_line(Vector2.ZERO, Vector2(-r * 1.6, -r * 0.2), Color(0.85, 0.72, 0.72), 2.0)
@@ -272,7 +338,7 @@ func _draw() -> void:
 		draw_string(ThemeDB.fallback_font, Vector2(-4.0, -r - 8.0), "?", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.15, 0.12, 0.05))
 	_draw_hp_bar(r)
 	if kind == Kind.BOSS:
-		draw_string(ThemeDB.fallback_font, Vector2(-r, -r - 22.0), "鼠王", HORIZONTAL_ALIGNMENT_CENTER, r * 2.0, 12, Color(1.0, 0.85, 0.4))
+		draw_string(ThemeDB.fallback_font, Vector2(-r, -r - 22.0), boss_name, HORIZONTAL_ALIGNMENT_CENTER, r * 2.0, 12, Color(1.0, 0.85, 0.4))
 
 # 吟游之诗式信息层：常显血条（黑描边+血格渐变）
 func _draw_hp_bar(r: float) -> void:

@@ -93,6 +93,12 @@ func take_damage(dmg_in: float) -> void:
 	else:
 		_flash = 0.25
 
+# v1.3 公园水池/治疗光环等外部回血入口
+func heal(amount: float) -> void:
+	if down_until > 0.0:
+		return
+	hp = mini(max_hp, hp + amount)
+
 func setup(p_main: Variant, p_id: String, spot: Vector2) -> void:
 	main = p_main
 	cat_id = p_id
@@ -142,6 +148,9 @@ func apply_bonds(effects: Dictionary) -> void:
 	max_hp = _base_max_hp * (1.0 + hp_pct)
 	hp = mini(hp, max_hp)
 	_move_speed = _base_move_speed * (1.0 + move_pct)
+	# v1.3 雪山章节场地效果：猫移速 -10%
+	if is_instance_valid(main) and "chapter_effect" in main and main.chapter_effect == "snow_slow":
+		_move_speed *= 0.9
 	atk_range = _base_range * (1.0 + _item_bonus("range_pct"))
 	slow_on_hit = effects.get("slow_on_hit", false)
 	crit_base = effects.get("crit_pct", 0.0) + _item_bonus("crit_pct")
