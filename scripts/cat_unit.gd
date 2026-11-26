@@ -26,15 +26,33 @@ var skill_cd: float = 20.0
 var _base_dmg: float = 22.0
 var _base_interval: float = 0.75
 var _base_cd: float = 20.0
+var _base_range: float = 210.0
 var slow_on_hit: bool = false
 var _cd_timer: float = 0.0
 var _skill_timer: float = 0.0
 var _flash: float = 0.0
 var _dot_timer: float = 0.0
 var facing: Vector2 = Vector2(1, 0)
-# 技能 buff：{kind: {until: msec, value: float}}，kind ∈ atk_spd_mult（攻速乘数）/crit_add（暴击率加成）
+# 技能 buff：{kind: {until: msec, value: float}}
+# 乘数类（默认 1.0）：atk_spd；加成类（默认 0.0）：atk_pct/atk_spd_pct/cd_pct/dmg_reduce_pct/regen/crit
 var buffs: Dictionary = {}
 var crit_base: float = 0.0   # 羁绊暴击（multi2 +10%）
+var item: Dictionary = {}    # 装备（v0.7，每猫 1 件）
+var _bond_effects: Dictionary = {}   # 最近一次羁绊效果（equip 时重算用）
+var _regen_timer: float = 0.0
+var down_until: float = 0.0   # 瘫倒状态（>0 时无行动，到时满血复活）
+
+# 受伤（v0.7 Boss/精英可用）：减伤吃 dmg_reduce_pct
+func take_damage(dmg_in: float) -> void:
+	if down_until > 0.0:
+		return
+	var reduced: float = dmg_in * (1.0 - _buff_value("dmg_reduce_pct"))
+	hp = maxf(0.0, hp - reduced)
+	if hp <= 0.0:
+		down_until = float(Time.get_ticks_msec()) + 3000.0
+		_flash = 1.0
+	else:
+		_flash = 0.25
 
 func setup(p_main: Variant, p_id: String, spot: Vector2) -> void:
 	main = p_main
@@ -48,7 +66,8 @@ func _apply_stats() -> void:
 	_base_dmg = conf["atk"] * mult
 	max_hp = conf["hp"] * mult
 	hp = max_hp
-	atk_range = conf["range"]
+	_base_range = conf["range"]
+	atk_range = _base_range
 	_base_interval = conf["atk_spd"]
 	_base_cd = SKILL_CD.get(cat_id, 20.0)
 	# 重置羁绊叠加
@@ -59,19 +78,32 @@ func _apply_stats() -> void:
 
 # 应用羁绊加成（effects 来自 BondSystem.compute）
 func apply_bonds(effects: Dictionary) -> void:
-	var atk_pct: float = effects.get("atk_pct", 0.0)
-	var atk_spd_pct: float = effects.get("atk_spd_pct", 0.0)
-	var cd_pct: float = effects.get("cd_pct", 0.0)
+	_bond_effects = effects
+	var atk_pct: float = effects.get("atk_pct", 0.0) + _item_bonus("atk_pct")
+	var atk_spd_pct: float = effects.get("atk_spd_pct", 0.0) + _item_bonus("atk_spd_pct")
+	var cd_pct: float = effects.get("cd_pct", 0.0) + _item_bonus("cd_pct")
 	dmg = _base_dmg * (1.0 + atk_pct)
 	atk_interval = _base_interval / (1.0 + atk_spd_pct)
 	skill_cd = _base_cd * (1.0 + cd_pct)
+	atk_range = _base_range * (1.0 + _item_bonus("range_pct"))
 	slow_on_hit = effects.get("slow_on_hit", false)
 	crit_base = effects.get("crit_pct", 0.0)
 
+func _item_bonus(stat: String) -> float:
+	if item.is_empty() or item.get("stat", "") != stat:
+		return 0.0
+	return float(item.get("value", 0.0))
+
+# ── v0.7 装备 ──
+func equip(it: Dictionary) -> void:
+	item = it
+	apply_bonds(_bond_effects)
+
 # ── v0.7 技能 buff 系统 ──
-# kind: "atk_spd"（攻速乘数）/ "crit"（暴击率加成）
+# duration <= 0 = 永久（装备用）
 func add_buff(kind: String, value: float, duration: float) -> void:
-	buffs[kind] = {"until": float(Time.get_ticks_msec()) + duration * 1000.0, "value": value}
+	var until: float = 1e18 if duration <= 0.0 else float(Time.get_ticks_msec()) + duration * 1000.0
+	buffs[kind] = {"until": until, "value": value}
 
 func _buff_value(kind: String) -> float:
 	var now_ms: float = float(Time.get_ticks_msec())
@@ -249,6 +281,21 @@ func _process(delta: float) -> void:
 	_flash = maxf(0.0, _flash - delta)
 	_skill_timer = maxf(0.0, _skill_timer - delta)
 	_cd_timer -= delta
+	# 回血（羁绊 regen + 装备 regen）
+	var regen_total: float = _bond_effects.get("regen", 0.0) + _item_bonus("regen")
+	if regen_total > 0.0 and not down_until > 0.0:
+		_regen_timer -= delta
+		if _regen_timer <= 0.0:
+			_regen_timer = 1.0
+			hp = minf(max_hp, hp + regen_total)
+	# 瘫倒恢复
+	if down_until > 0.0:
+		if float(Time.get_ticks_msec()) >= down_until:
+			down_until = 0.0
+			hp = max_hp
+		else:
+			queue_redraw()
+			return
 	match attack_mode():
 		"single":
 			if _cd_timer <= 0.0:
@@ -291,6 +338,10 @@ func _cat_color() -> Color:
 func _draw() -> void:
 	var col: Color = _cat_color()
 	var belly: Color = col.lightened(0.35)
+	# 瘫倒状态整体变暗
+	if down_until > 0.0:
+		col = col.darkened(0.45)
+		belly = belly.darkened(0.45)
 	# 猫位垫
 	draw_circle(Vector2.ZERO, 30.0, Color(0.35, 0.32, 0.24, 0.55))
 	draw_arc(Vector2.ZERO, 30.0, 0, TAU, 24, Color(0.75, 0.7, 0.55, 0.8), 2.0)

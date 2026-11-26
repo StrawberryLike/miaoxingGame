@@ -40,6 +40,9 @@ const FLOAT_SCRIPT := preload("res://scripts/float_text.gd")
 const CAT_DATA_SCRIPT := preload("res://scripts/cat_data.gd")
 const SHOP_SCRIPT := preload("res://scripts/shop_logic.gd")
 const BOND_SCRIPT := preload("res://scripts/bond.gd")
+const ITEM_SCRIPT := preload("res://scripts/item_data.gd")
+var _item_rng := RandomNumberGenerator.new()
+var _dawn_now: float = 0.0   # Boss 死后天色瞬间黎明（>0 时 _draw 用全亮）
 
 var world: Node2D
 var enemy_layer: Node2D
@@ -469,7 +472,21 @@ func _start_wave(w: int) -> void:
 	_spawn_queue.clear()
 	for i in conf["big_n"]:
 		_spawn_queue.append(3)  # Kind.BIG
-	for i in conf["count"] - conf["big_n"]:
+	var n_rest: int = conf["count"] - conf["big_n"]
+	# v0.7 精英权重：钻地鼠 5 波起 5-8%、举盾鼠 7 波起 6-10%
+	var burrow_p := 0.0
+	var shield_p := 0.0
+	if w >= 5:
+		burrow_p = 0.05 + 0.03 * clampf((w - 5) / 10.0, 0.0, 1.0)
+	if w >= 7:
+		shield_p = 0.06 + 0.04 * clampf((w - 7) / 8.0, 0.0, 1.0)
+	var n_burrow := int(round(n_rest * burrow_p))
+	var n_shield := int(round(n_rest * shield_p))
+	for i in n_burrow:
+		_spawn_queue.append(4)  # Kind.BURROW
+	for i in n_shield:
+		_spawn_queue.append(5)  # Kind.SHIELD
+	for i in n_rest - n_burrow - n_shield:
 		var r := randf()
 		if r < conf["fast_p"]:
 			_spawn_queue.append(1)
@@ -478,15 +495,23 @@ func _start_wave(w: int) -> void:
 		else:
 			_spawn_queue.append(0)
 	_spawn_queue.shuffle()
+	# v0.7 Boss：第 5/10/15 波压轴
+	if w == 5 or w == 10 or w == 15:
+		_spawn_queue.append(6)  # Kind.BOSS（shuffle 后追加=最后出场）
 	_spawn_timer = 0.6
 	float_text("第 %d 波！" % wave, Vector2(640, 140), Color(1.0, 0.9, 0.5), 30, 1.2, -30.0)
 
-func _spawn_one() -> void:
-	var kind: int = _spawn_queue.pop_back()
+func _spawn_one(force_kind: int = -1, p_wave: int = -1) -> void:
+	var kind: int = _spawn_queue.pop_back() if (force_kind < 0 and not _spawn_queue.is_empty()) else force_kind
 	var e: Variant = ENEMY_SCRIPT.new()
 	enemy_layer.add_child(e)
-	e.setup(self, kind, wave)
+	e.setup(self, kind, p_wave if p_wave >= 0 else wave)
 	enemies.append(e)
+	if kind == 6:
+		shake(0.8)
+		float_text("鼠王来袭！！", Vector2(640, 160), Color(1.0, 0.4, 0.25), 34, 1.5, -30.0)
+		sfx_play("hurt")
+		print("[BOSS] wave=%d spawned" % wave)
 
 func _wave_clear() -> void:
 	fish += 5 * wave
@@ -511,7 +536,38 @@ func on_enemy_killed(e: Variant) -> void:
 	fx_burst(e.global_position, Color(0.85, 0.3, 0.25), 8)
 	float_text("+%d" % e.fish, e.global_position + Vector2(0, -16), Color(1.0, 0.85, 0.45), 16, 0.6, -40.0)
 	sfx_play("kill")
+	# v0.7 装备掉落：Boss 必掉（紫 25%）、普通鼠 0.5% 白
+	var item: Dictionary = {}
+	if e.kind == 6:
+		var tier: int = 2 if randf() < 0.25 else (1 if randf() < 0.5 else 0)
+		item = ITEM_SCRIPT.roll(_item_rng, tier)
+		# Boss 倒下：天色瞬间黎明
+		_dawn_now = 1.0
+		shake(0.6)
+		float_text("鼠王倒下，天亮了！", Vector2(640, 200), Color(1.0, 0.95, 0.7), 26, 1.6, -30.0)
+		print("[BOSS] wave=%d killed" % wave)
+	elif e.kind == 0 and randf() < 0.005:
+		item = ITEM_SCRIPT.roll(_item_rng, 0)
+	if not item.is_empty():
+		_grant_item(item, e.global_position)
 	_check_clear()
+
+# 装备掉落 → 自动装配给随机未装备猫；无猫可装则换鱼干
+func _grant_item(item: Dictionary, pos: Vector2) -> void:
+	var open_list: Array = []
+	for cu in cat_units:
+		if is_instance_valid(cu) and cu.item.is_empty():
+			open_list.append(cu)
+	if open_list.size() > 0:
+		var cu: Variant = open_list[_item_rng.randi_range(0, open_list.size() - 1)]
+		cu.equip(item)
+		_recompute_bonds()
+		float_text("%s 穿上了 %s！" % [cu.conf["name"], ITEM_SCRIPT.label(item)], pos + Vector2(0, -30), Color(0.8, 0.7, 1.0), 18, 1.4, -35.0)
+	else:
+		var refund: int = [15, 30, 50][item["tier"]]
+		fish += refund
+		float_text("没猫穿了，%s 换 %d 鱼干" % [ITEM_SCRIPT.label(item), refund], pos + Vector2(0, -30), Color(1.0, 0.85, 0.45), 16, 1.2, -35.0)
+	sfx_play("levelup")
 
 # 猫咖护盾（技能用）：shield_until 前漏鼠不扣心，最多挡 shield_charges 只
 var shield_until: float = 0.0
@@ -532,9 +588,9 @@ func on_enemy_reached(e: Variant) -> void:
 		float_text("护盾挡下！", e.global_position + Vector2(0, -20), Color(0.6, 0.8, 1.0), 20, 0.8, -45.0)
 		sfx_play("pickup")
 		return
-	hearts -= 1
+	hearts -= e.heart_cost()
 	fx_burst(e.global_position, Color(1.0, 0.35, 0.3), 12)
-	float_text("-1 心", e.global_position + Vector2(0, -20), Color(1.0, 0.5, 0.45), 20, 0.8, -45.0)
+	float_text("-%d 心" % e.heart_cost(), e.global_position + Vector2(0, -20), Color(1.0, 0.5, 0.45), 20, 0.8, -45.0)
 	shake(0.35)
 	sfx_play("hurt")
 	if hearts <= 0:
@@ -566,11 +622,15 @@ func _on_skill(idx: int) -> void:
 # ---------- 效果 ----------
 
 func fx_burst(pos: Vector2, col: Color, n: int) -> void:
+	if fx_layer == null:
+		return
 	var b: Variant = BURST_SCRIPT.new()
 	fx_layer.add_child(b)
 	b.setup(pos, col, n, 160.0)
 
 func float_text(txt: String, pos: Vector2, col: Color, sz := 18, life_s := 0.7, rise := -55.0) -> void:
+	if fx_layer == null:
+		return
 	var f: Variant = FLOAT_SCRIPT.new()
 	fx_layer.add_child(f)
 	f.setup(pos, txt, col, sz, life_s, rise)
@@ -716,6 +776,8 @@ func _draw() -> void:
 	var t: float = clampf((wave - 1.0) / TOTAL_WAVES, 0.0, 1.0)
 	if state == "wave":
 		t = clampf((wave - 0.5) / TOTAL_WAVES, 0.0, 1.0)
+	if _dawn_now > 0.0:
+		t = 1.0  # Boss 已倒：瞬间黎明
 	var bg: Color = NIGHT_COLOR.lerp(DAWN_COLOR, t)
 	draw_rect(Rect2(0, 0, 1280, 720), bg)
 	for g in _grass:

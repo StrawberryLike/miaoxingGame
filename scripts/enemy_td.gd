@@ -1,13 +1,16 @@
 extends Node2D
 # 老鼠：沿蜿蜒小路从洞口走向猫咖。到达终点扣猫咖 1 心。
 
-enum Kind { NORMAL, FAST, FAT, BIG }
+enum Kind { NORMAL, FAST, FAT, BIG, BURROW, SHIELD, BOSS }
 
 const KIND_CONF := {
 	Kind.NORMAL: {"hp": 40.0, "speed": 60.0, "radius": 11.0, "color": Color(0.62, 0.60, 0.58), "fish": 3},
 	Kind.FAST:   {"hp": 22.0, "speed": 100.0, "radius": 8.0, "color": Color(0.82, 0.36, 0.32), "fish": 3},
 	Kind.FAT:    {"hp": 80.0, "speed": 40.0, "radius": 17.0, "color": Color(0.45, 0.56, 0.78), "fish": 6},
 	Kind.BIG:    {"hp": 150.0, "speed": 45.0, "radius": 22.0, "color": Color(0.55, 0.40, 0.26), "fish": 15},
+	Kind.BURROW: {"hp": 70.0, "speed": 55.0, "radius": 12.0, "color": Color(0.78, 0.56, 0.24), "fish": 8},
+	Kind.SHIELD: {"hp": 100.0, "speed": 38.0, "radius": 16.0, "color": Color(0.52, 0.52, 0.58), "fish": 8},
+	Kind.BOSS:   {"hp": 1200.0, "speed": 26.0, "radius": 88.0, "color": Color(0.42, 0.28, 0.20), "fish": 60},
 }
 
 var kind: int = Kind.NORMAL
@@ -24,6 +27,14 @@ var slow_power: float = 0.0        # 0~1
 var slow_until: float = 0.0        # msec 时间戳
 var stun_until: float = 0.0        # msec 时间戳（眩晕/定身期间不移动）
 var _dead: bool = false
+# 精英机制
+var _burrow_timer: float = 6.0     # 钻地鼠：潜地周期
+var _burrow_until: float = 0.0     # >0 时潜地（无敌+不动）
+var _shell: bool = true            # 举盾鼠：硬壳存在
+var _shell_hits: int = 0           # 已受击次数（8 次破壳）
+var _crack_until: float = 0.0      # 破壳后 3s 易伤
+var _summon_timer: float = 10.0    # Boss：召唤周期
+var _burrow_dash_pending: bool = false
 
 func setup(p_main: Variant, p_kind: int, p_wave: int) -> void:
 	main = p_main
@@ -59,6 +70,8 @@ func _pos_at(p: float) -> Vector2:
 	return path_points[path_points.size() - 1]
 
 func apply_slow(power: float, duration: float) -> void:
+	if kind == Kind.BURROW:
+		return  # 钻地鼠免疫减速
 	slow_power = maxf(slow_power, power)
 	var now_ms: float = float(Time.get_ticks_msec())
 	slow_until = maxf(slow_until, now_ms + duration * 1000.0)
@@ -76,7 +89,22 @@ func knockback(dist: float) -> void:
 func take_hit(damage: float) -> void:
 	if _dead:
 		return
-	hp -= damage
+	var now_ms: float = float(Time.get_ticks_msec())
+	if kind == Kind.BURROW and now_ms < _burrow_until:
+		return  # 潜地无敌
+	var dealt: float = damage
+	if kind == Kind.SHIELD:
+		if _shell:
+			dealt = damage * 0.1  # 硬壳减伤 90%
+			_shell_hits += 1
+			if _shell_hits >= 8:
+				_shell = false
+				_crack_until = now_ms + 3000.0
+				if is_instance_valid(main) and main.has_method("float_text"):
+					main.float_text("壳碎了！", global_position + Vector2(0, -40), Color(0.7, 0.85, 1.0), 18, 0.9, -40.0)
+		elif now_ms < _crack_until:
+			dealt = damage * 2.0  # 破壳易伤
+	hp -= dealt
 	if hp <= 0.0:
 		die()
 
@@ -88,6 +116,10 @@ func die() -> void:
 		main.on_enemy_killed(self)
 	queue_free()
 
+# 到达猫咖扣心数：Boss 扣 3
+func heart_cost() -> int:
+	return 3 if kind == Kind.BOSS else 1
+
 func _process(delta: float) -> void:
 	if _dead:
 		return
@@ -95,6 +127,33 @@ func _process(delta: float) -> void:
 	if now_ms < stun_until:
 		queue_redraw()
 		return  # 定身：不移动
+	# 钻地鼠潜地循环
+	if kind == Kind.BURROW:
+		if now_ms >= _burrow_until:
+			if _burrow_dash_pending:
+				# 潜地结束瞬间前冲 80px
+				progress = minf(_total_len, progress + 80.0)
+				_burrow_dash_pending = false
+				if is_instance_valid(main) and main.has_method("fx_burst"):
+					main.fx_burst(global_position, Color(0.78, 0.56, 0.24), 10)
+			_burrow_timer -= delta
+			if _burrow_timer <= 0.0:
+				_burrow_until = now_ms + 600.0   # 潜地 0.6s（无敌）
+				_burrow_timer = 6.0
+				_burrow_dash_pending = true
+		else:
+			queue_redraw()
+			return  # 潜地中：不动
+	# Boss 召唤
+	if kind == Kind.BOSS:
+		_summon_timer -= delta
+		if _summon_timer <= 0.0:
+			_summon_timer = 10.0
+			if is_instance_valid(main) and main.has_method("_spawn_one"):
+				for i in 3:
+					main._spawn_one(Kind.NORMAL, main.wave)
+				if main.has_method("float_text"):
+					main.float_text("鼠王召唤了小弟！", Vector2(640, 300), Color(0.9, 0.5, 0.3), 20, 1.0, -40.0)
 	if now_ms > slow_until:
 		slow_power = 0.0
 	var speed: float = base_speed * (1.0 - slow_power)
@@ -111,16 +170,36 @@ func _draw() -> void:
 	var conf: Dictionary = KIND_CONF[kind]
 	var r: float = conf["radius"]
 	var col: Color = conf["color"]
+	# 钻地鼠潜地中：只画小土堆
+	if kind == Kind.BURROW and float(Time.get_ticks_msec()) < _burrow_until:
+		draw_circle(Vector2.ZERO, r * 0.6, col.darkened(0.35))
+		draw_circle(Vector2(-3, -2), 2.0, Color(0.95, 0.85, 0.5))
+		return
 	# 尾巴
 	draw_line(Vector2.ZERO, Vector2(-r * 1.6, -r * 0.2), Color(0.85, 0.72, 0.72), 2.0)
 	# 身体
 	draw_circle(Vector2.ZERO, r, col)
+	# Boss 头顶王冠标记
+	if kind == Kind.BOSS:
+		draw_circle(Vector2(-r * 0.25, -r * 1.15), r * 0.28, Color(0.95, 0.8, 0.25))
+		draw_circle(Vector2(0, -r * 1.3), r * 0.28, Color(0.95, 0.8, 0.25))
+		draw_circle(Vector2(r * 0.25, -r * 1.15), r * 0.28, Color(0.95, 0.8, 0.25))
+	# 举盾鼠：盾牌
+	if kind == Kind.SHIELD and _shell:
+		draw_arc(Vector2(r * 0.5, 0), r * 1.1, -PI / 2.0, PI / 2.0, 16, Color(0.75, 0.75, 0.8), 4.0)
+		draw_arc(Vector2(r * 0.5, 0), r * 0.9, -PI / 2.0, PI / 2.0, 12, Color(0.55, 0.55, 0.62), 2.0)
+	elif kind == Kind.SHIELD and float(Time.get_ticks_msec()) < _crack_until:
+		draw_circle(Vector2.ZERO, r * 0.5, Color(0.95, 0.6, 0.25, 0.35))  # 破壳易伤标记
 	# 耳朵
 	draw_circle(Vector2(-r * 0.5, -r * 0.85), r * 0.45, col)
 	draw_circle(Vector2(r * 0.5, -r * 0.85), r * 0.45, col)
-	# 眼睛
-	draw_circle(Vector2(r * 0.32, -r * 0.15), r * 0.16, Color(0.9, 0.15, 0.12))
-	draw_circle(Vector2(-r * 0.32, -r * 0.15), r * 0.16, Color(0.9, 0.15, 0.12))
+	# 眼睛（Boss 红光大眼）
+	if kind == Kind.BOSS:
+		draw_circle(Vector2(r * 0.32, -r * 0.15), r * 0.2, Color(1.0, 0.2, 0.1))
+		draw_circle(Vector2(-r * 0.32, -r * 0.15), r * 0.2, Color(1.0, 0.2, 0.1))
+	else:
+		draw_circle(Vector2(r * 0.32, -r * 0.15), r * 0.16, Color(0.9, 0.15, 0.12))
+		draw_circle(Vector2(-r * 0.32, -r * 0.15), r * 0.16, Color(0.9, 0.15, 0.12))
 	# 定身标记：头顶问号
 	var now_ms: float = float(Time.get_ticks_msec())
 	if now_ms < stun_until:
