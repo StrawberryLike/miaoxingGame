@@ -201,7 +201,7 @@ func _add_cat_to_roster(id: String) -> void:
 	cat_units.append(cu)
 	# 猫名牌（挂在 HUD 层：永远浮在世界之上，不受战斗特效/半透明面板压暗）
 	var nl := Label.new()
-	nl.position = cu.global_position + Vector2(-90, -56)
+	nl.position = cu.global_position + Vector2(-90, -72)
 	nl.size = Vector2(180, 26)
 	nl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	nl.add_theme_font_override("font", _font)
@@ -793,7 +793,7 @@ func _update_drag() -> void:
 	# 名牌跟随
 	var nl: Variant = _drag_cat.get_meta("name_lbl")
 	if nl != null and is_instance_valid(nl):
-		nl.position = _drag_cat.global_position + Vector2(-90, -56)
+		nl.position = _drag_cat.global_position + Vector2(-90, -72)
 
 # ---------- 主循环 ----------
 
@@ -875,7 +875,8 @@ func _refresh_hud() -> void:
 		"prep":
 			state_lbl.text = "布防中（%d 秒）：拖拽猫咪摆阵型" % int(maxf(prep_timer, 0.0) + 0.99)
 		"wave":
-			state_lbl.text = "第 %d 波进攻中！守住猫咖，漏鼠会扣心" % wave
+			var left: int = enemies.size() + _spawn_queue.size()
+			state_lbl.text = "第 %d 波进攻中！剩余 %d 只 · 漏鼠扣心" % [wave, left]
 		"shop":
 			state_lbl.text = "波间休整：抽猫 · 升星 · 拖拽微调阵型"
 		"over":

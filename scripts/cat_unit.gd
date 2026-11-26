@@ -390,7 +390,7 @@ func _update_guard_move(delta: float) -> void:
 func _sync_name_lbl() -> void:
 	var nl: Variant = get_meta("name_lbl")
 	if nl != null and is_instance_valid(nl):
-		nl.position = global_position + Vector2(-90, -56)
+		nl.position = global_position + Vector2(-90, -72)
 
 func _process(delta: float) -> void:
 	if not is_instance_valid(main):
@@ -493,6 +493,20 @@ func _cat_color() -> Color:
 	var col := Color.from_string(conf.get("color", "#FFFFFF"), Color.WHITE)
 	return col
 
+# 吟游之诗式信息层：猫头顶 血条 + 技能冷却条（常显）
+func _draw_status_bars() -> void:
+	var y0: float = -46.0  # 名牌（hud 层 -72~-46）之下
+	var w: float = 46.0
+	# 血条
+	var hp_k: float = clampf(hp / max_hp, 0.0, 1.0)
+	draw_rect(Rect2(-w / 2.0 - 1.0, y0 - 1.0, w + 2.0, 7.0), Color(0.05, 0.05, 0.08, 0.85))
+	draw_rect(Rect2(-w / 2.0, y0, w, 5.0), Color(0.2, 0.08, 0.08))
+	draw_rect(Rect2(-w / 2.0, y0, w * hp_k, 5.0), Color(0.45, 0.9, 0.4))
+	# 技能冷却条（蓝条；准备就绪=满亮）
+	var cd_k: float = 1.0 - clampf(_skill_timer / maxf(skill_cd, 0.01), 0.0, 1.0)
+	draw_rect(Rect2(-w / 2.0, y0 + 7.0, w, 3.0), Color(0.2, 0.2, 0.25, 0.9))
+	draw_rect(Rect2(-w / 2.0, y0 + 7.0, w * cd_k, 3.0), Color(0.45, 0.7, 1.0) if cd_k < 1.0 else Color(0.95, 0.9, 0.4))
+
 func _draw() -> void:
 	var col: Color = _cat_color()
 	var belly: Color = col.lightened(0.35)
@@ -525,9 +539,11 @@ func _draw() -> void:
 		draw_circle(_beam_target - global_position, 6.0 * k2, Color(0.85, 0.75, 1.0, 0.5 * k2))
 	# 有真猫精灵：不画几何身体（v0.7.5）
 	if _sprite != null:
+		_draw_status_bars()
 		for i in range(star):
 			draw_circle(Vector2(-24.0 + i * 10.0, -34.0), 3.0, Color(1.0, 0.9, 0.4))
 		return
+	_draw_status_bars()
 	# 猫身体
 	var perp: Vector2 = Vector2(-facing.y, facing.x)
 	draw_line(Vector2.ZERO, -facing * 26.0 + perp * 8.0, col, 5.0)
