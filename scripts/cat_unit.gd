@@ -22,6 +22,11 @@ var hp: float = 220.0
 var atk_range: float = 210.0
 var atk_interval: float = 0.75
 var skill_cd: float = 20.0
+# 羁绊加成后的基础值缓存（apply_bonds 基于此重算，避免叠加漂移）
+var _base_dmg: float = 22.0
+var _base_interval: float = 0.75
+var _base_cd: float = 20.0
+var slow_on_hit: bool = false
 var _cd_timer: float = 0.0
 var _skill_timer: float = 0.0
 var _flash: float = 0.0
@@ -37,12 +42,27 @@ func setup(p_main: Variant, p_id: String, spot: Vector2) -> void:
 
 func _apply_stats() -> void:
 	var mult: float = load("res://scripts/shop_logic.gd").star_mult(star)
-	dmg = conf["atk"] * mult
+	_base_dmg = conf["atk"] * mult
 	max_hp = conf["hp"] * mult
 	hp = max_hp
 	atk_range = conf["range"]
-	atk_interval = conf["atk_spd"]
-	skill_cd = SKILL_CD.get(cat_id, 20.0)
+	_base_interval = conf["atk_spd"]
+	_base_cd = SKILL_CD.get(cat_id, 20.0)
+	# 重置羁绊叠加
+	dmg = _base_dmg
+	atk_interval = _base_interval
+	skill_cd = _base_cd
+	slow_on_hit = false
+
+# 应用羁绊加成（effects 来自 BondSystem.compute）
+func apply_bonds(effects: Dictionary) -> void:
+	var atk_pct: float = effects.get("atk_pct", 0.0)
+	var atk_spd_pct: float = effects.get("atk_spd_pct", 0.0)
+	var cd_pct: float = effects.get("cd_pct", 0.0)
+	dmg = _base_dmg * (1.0 + atk_pct)
+	atk_interval = _base_interval / (1.0 + atk_spd_pct)
+	skill_cd = _base_cd * (1.0 + cd_pct)
+	slow_on_hit = effects.get("slow_on_hit", false)
 
 func attack_mode() -> String:
 	return ATTACK_MODE.get(cat_id, "single")

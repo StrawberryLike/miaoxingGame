@@ -1,11 +1,11 @@
 extends Node2D
-# 《喵星守卫》主循环：蜿蜒小路塔防。
-# 老鼠从左侧洞口沿小路走向猫咖，三只猫塔自动迎战，玩家按 1/2/3 放技能、花鱼干升级猫。
+# 《招财猫咖啡》（暂定名）v0.6 主循环：吟游之诗式阵容防守。
+# 老鼠从左侧洞口沿小路走向猫咖；波间商店抽猫（图鉴池 55/35/10）+ 凑羁绊 + 升星；
+# 首发三猫 大橘/夜瞳/云朵 按 1/2/3 放大招；守 15 波天亮。
 
 const WINDOW_SIZE := Vector2(1280, 720)
-const TOTAL_WAVES := 10
+const TOTAL_WAVES := 15
 const MAX_HEARTS := 10
-const PREP_TIME := 8.0
 const INTRO_TIME := 5.0
 
 # 蜿蜒小路：洞口(左) → 猫咖(右下)
@@ -15,8 +15,11 @@ var PATH_POINTS := PackedVector2Array([
 	Vector2(1050, 620), Vector2(1240, 620),
 ])
 
-# 三只猫的站位（预置猫位）
-const TOWER_SPOTS := [Vector2(230, 340), Vector2(430, 380), Vector2(620, 330)]
+# 猫咖前场防线 8 个猫位（咖位上限 8）
+const DEFENSE_SPOTS := [
+	Vector2(230, 340), Vector2(430, 380), Vector2(620, 330), Vector2(760, 400),
+	Vector2(880, 350), Vector2(1000, 420), Vector2(930, 540), Vector2(1080, 560),
+]
 
 const NIGHT_COLOR := Color(0.16, 0.20, 0.32)
 const DAWN_COLOR := Color(0.52, 0.46, 0.34)
@@ -31,18 +34,24 @@ const SFX_VICTORY := preload("res://assets/sfx/victory.wav")
 const SFX_GAMEOVER := preload("res://assets/sfx/gameover.wav")
 
 const ENEMY_SCRIPT := preload("res://scripts/enemy_td.gd")
-const TOWER_SCRIPT := preload("res://scripts/tower.gd")
+const CAT_UNIT_SCRIPT := preload("res://scripts/cat_unit.gd")
 const BURST_SCRIPT := preload("res://scripts/burst.gd")
 const FLOAT_SCRIPT := preload("res://scripts/float_text.gd")
+const CAT_DATA_SCRIPT := preload("res://scripts/cat_data.gd")
+const SHOP_SCRIPT := preload("res://scripts/shop_logic.gd")
+const BOND_SCRIPT := preload("res://scripts/bond.gd")
 
 var world: Node2D
 var enemy_layer: Node2D
 var bullet_layer: Node2D
 var fx_layer: Node2D
 var hud_layer: CanvasLayer
+var shop_layer: CanvasLayer
 
 var enemies: Array = []
-var towers: Array = []
+var roster: Array = []          # 上阵猫 id（顺序=站位）
+var cat_units: Array = []       # 对应 CatUnit 实例
+var slots_cap: int = 3          # 咖位
 var state: String = "intro"
 var wave: int = 0
 var hearts: int = MAX_HEARTS
@@ -50,7 +59,6 @@ var fish: int = 0
 var game_over: bool = false
 
 var intro_timer: float = INTRO_TIME
-var prep_timer: float = 0.0
 var _spawn_queue: Array = []
 var _spawn_timer: float = 0.0
 var _shake_t: float = 0.0
@@ -58,10 +66,24 @@ var _shake_mag: float = 6.0
 var _grass: Array = []
 var _sfx_last: Dictionary = {}
 var _auto_mode: String = ""
-var _shot_at: float = 0.0   # SHOT_AT 环境变量：第 N 秒截图后退出（视觉 QA 测试后门）
-var _perf_t: float = 0.0    # PERF_TEST 环境变量：跑 N 秒后打印平均 FPS 退出（性能测试后门）
+var _shot_at: float = 0.0   # SHOT_AT 环境变量：第 N 秒截图后退出（视觉 QA 后门）
+var _perf_t: float = 0.0    # PERF_TEST 环境变量：跑 N 秒后打印平均 FPS 退出（性能后门）
 var _perf_frames: int = 0
 var _perf_sum: float = 0.0
+
+# 商店状态
+var shop_slots: Array = []          # 3 个猫 id（"" = 空格）
+var shop_btns: Array[Button] = []
+var refresh_btn: Button
+var expand_btn: Button
+var start_btn: Button
+var shop_title: Label
+var _ssr_seen: bool = false
+var _shop_rng := RandomNumberGenerator.new()
+
+# 羁绊
+var _bond_effects: Dictionary = {}
+var _bond_active: Array = []
 
 # HUD
 var _font: SystemFont
@@ -69,17 +91,17 @@ var wave_lbl: Label
 var fish_lbl: Label
 var heart_lbl: Label
 var state_lbl: Label
+var roster_lbl: Label
+var bond_lbl: Label
 var skill_lbl: Label
-var btn_labels: Array[Label] = []
-var btn_ui: Array[Button] = []
-var tower_names: Array = []       # 猫名牌（world 层）
-var skill_key_labels: Array = []  # 技能键标签（world 层）
-var intro_lbl: Label              # 开场大字（hud 层）
+var skill_key_labels: Array = []
+var intro_lbl: Label
 var result_lbl: Label
 var result_sub: Label
 
 func _ready() -> void:
 	randomize()
+	_shop_rng.seed = randi()
 	if not InputMap.has_action("restart"):
 		InputMap.add_action("restart")
 		var ev := InputEventKey.new()
@@ -99,7 +121,6 @@ func _ready() -> void:
 	fx_layer = Node2D.new()
 	fx_layer.name = "fx"
 	world.add_child(fx_layer)
-	# 草点（固定随机）
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 20261126
 	for i in 340:
@@ -108,32 +129,9 @@ func _ready() -> void:
 			"size": 1.0 + rng.randf() * 2.2,
 			"c": Color(0.25, 0.34, 0.15, rng.randf_range(0.25, 0.7)),
 		})
-	# 三只猫
-	for i in 3:
-		var t: Variant = TOWER_SCRIPT.new()
-		world.add_child(t)
-		t.setup(self, i, TOWER_SPOTS[i])
-		towers.append(t)
-		# 猫名牌（头顶）
-		var nl := Label.new()
-		nl.position = TOWER_SPOTS[i] + Vector2(-90, -56)
-		nl.size = Vector2(180, 26)
-		nl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		nl.add_theme_font_override("font", _font)
-		nl.add_theme_font_size_override("font_size", 20)
-		nl.text = "%s · %s" % [t.CATS[i]["name"], t.CATS[i]["role"]]
-		nl.add_theme_color_override("font_color", Color(1.0, 0.95, 0.7))
-		world.add_child(nl)
-		tower_names.append(nl)
-		# 技能键标签（脚下）
-		var sl := Label.new()
-		sl.position = TOWER_SPOTS[i] + Vector2(-90, 34)
-		sl.size = Vector2(180, 22)
-		sl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		sl.add_theme_font_override("font", _font)
-		sl.add_theme_font_size_override("font_size", 16)
-		world.add_child(sl)
-		skill_key_labels.append(sl)
+	# 首发三猫（Q2 定案：固定 大橘+夜瞳+云朵）
+	for id in ["daju", "yetong", "yunduo"]:
+		_add_cat_to_roster(id)
 	# 猫咖名牌
 	var sign := Label.new()
 	sign.position = Vector2(1170, 640)
@@ -145,58 +143,98 @@ func _ready() -> void:
 	sign.text = "猫咖"
 	world.add_child(sign)
 	_build_hud()
+	_build_shop()
+	_recompute_bonds()
 	sfx_play("levelup")
-	# 平衡性自动测试：AUTO_MODE 环境变量 = skills / full（正常游玩不存在该变量，无影响）
 	_auto_mode = OS.get_environment("AUTO_MODE")
-	# 视觉 QA：SHOT_AT 秒数后截图退出
 	_shot_at = OS.get_environment("SHOT_AT").to_float()
-	# 性能 QA：PERF_TEST 秒数后统计 FPS 退出
 	_perf_t = OS.get_environment("PERF_TEST").to_float()
 
-# 自动驾驶：skills=技能 CD 好就放；full=技能+有钱就升最便宜的猫
+# ---------- 阵容与羁绊 ----------
+
+func _add_cat_to_roster(id: String) -> void:
+	var cu: Variant = CAT_UNIT_SCRIPT.new()
+	world.add_child(cu)
+	cu.setup(self, id, DEFENSE_SPOTS[roster.size()])
+	roster.append(id)
+	cat_units.append(cu)
+	# 猫名牌
+	var nl := Label.new()
+	nl.position = cu.global_position + Vector2(-90, -56)
+	nl.size = Vector2(180, 26)
+	nl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	nl.add_theme_font_override("font", _font)
+	nl.add_theme_font_size_override("font_size", 20)
+	nl.add_theme_color_override("font_color", Color(1.0, 0.95, 0.7))
+	nl.text = "%s · %s" % [CAT_DATA_SCRIPT.CATS[id]["name"], CAT_DATA_SCRIPT.ROLE_NAMES[CAT_DATA_SCRIPT.CATS[id]["role"]]]
+	world.add_child(nl)
+	cu.set_meta("name_lbl", nl)
+
+func _recompute_bonds() -> void:
+	var r: Dictionary = BOND_SCRIPT.compute(roster)
+	_bond_active = r["active"]
+	_bond_effects = r["effects"]
+	for cu in cat_units:
+		if is_instance_valid(cu):
+			cu.apply_bonds(_bond_effects)
+	_bond_text()
+
+func _bond_text() -> String:
+	var parts: Array = []
+	for key in _bond_active:
+		parts.append(BOND_SCRIPT.BOND_DESCS.get(key, key))
+	return " · ".join(parts)
+
+# ---------- 自动驾驶（平衡测试） ----------
+
 func _auto_drive() -> void:
 	if _auto_mode == "skills" or _auto_mode == "full":
-		for i in 3:
-			var tw: Variant = towers[i]
-			if is_instance_valid(tw) and tw._skill_timer <= 0.0:
+		for i in mini(3, roster.size()):
+			var cu: Variant = cat_units[i]
+			if is_instance_valid(cu) and cu._skill_timer <= 0.0:
 				_on_skill(i)
 	if _auto_mode == "full":
-		for i in 3:
-			var tw: Variant = towers[i]
-			var cost: int = tw.upgrade_cost()
-			if cost >= 0 and fish >= cost:
-				fish -= cost
-				tw.apply_upgrade()
+		if state == "shop":
+			# 自动买：依次尝试 3 格中买得起的
+			for i in 3:
+				if shop_slots[i] != "" and _can_afford_slot(i):
+					_buy_slot(i)
+			# 有钱就扩容
+			var cost: int = SHOP_SCRIPT.SLOT_COST[slots_cap - 3] if slots_cap - 3 < SHOP_SCRIPT.SLOT_COST.size() else 99999
+			if slots_cap < 8 and fish >= cost:
+				_expand_slots()
+			_start_next_wave()
+
+func _can_afford_slot(i: int) -> bool:
+	var id: String = shop_slots[i]
+	var cost: int = SHOP_SCRIPT.cat_cost(CAT_DATA_SCRIPT.CATS[id]["rarity"])
+	return fish >= cost
+
+# ---------- HUD ----------
 
 func _build_hud() -> void:
 	hud_layer = CanvasLayer.new()
 	hud_layer.layer = 10
 	add_child(hud_layer)
-	wave_lbl = _mk_label(Vector2(20, 12), "第 1/10 波", 20, Color(1, 1, 0.92))
+	wave_lbl = _mk_label(Vector2(20, 12), "第 1/15 波", 20, Color(1, 1, 0.92))
 	fish_lbl = _mk_label(Vector2(200, 12), "鱼干 0", 20, Color(1.0, 0.88, 0.5))
 	heart_lbl = _mk_label(Vector2(420, 12), "心 10", 20, Color(1.0, 0.55, 0.55))
 	state_lbl = _mk_label(Vector2(540, 46), "", 26, Color(1, 1, 1))
 	state_lbl.size = Vector2(400, 70)
 	state_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	state_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	for i in 3:
-		var b := Button.new()
-		b.position = Vector2(20 + i * 260, 590)
-		b.size = Vector2(240, 52)
-		b.add_theme_font_override("font", _font)
-		b.add_theme_font_size_override("font_size", 18)
-		b.pressed.connect(_on_upgrade_btn.bind(i))
-		hud_layer.add_child(b)
-		btn_ui.append(b)
-		var lbl := _mk_label(Vector2(20 + i * 260, 650), "", 16, Color(0.85, 0.9, 1.0))
-		btn_labels.append(lbl)
-	skill_lbl = _mk_label(Vector2(20, 676), "", 16, Color(0.75, 0.85, 1.0))
-	# 开场大字（intro 期间显示）
+	roster_lbl = _mk_label(Vector2(20, 630), "", 17, Color(0.85, 0.9, 1.0))
+	roster_lbl.size = Vector2(800, 60)
+	roster_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	bond_lbl = _mk_label(Vector2(860, 630), "", 16, Color(1.0, 0.9, 0.6))
+	bond_lbl.size = Vector2(400, 60)
+	bond_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	skill_lbl = _mk_label(Vector2(20, 690), "", 16, Color(0.75, 0.85, 1.0))
 	intro_lbl = _mk_label(Vector2(390, 230), "", 30, Color(1.0, 0.95, 0.8))
 	intro_lbl.size = Vector2(500, 200)
 	intro_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	intro_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	intro_lbl.text = "三只猫同时守家，不用切换！\n\n按 1 / 2 / 3 放它们的大招\n\n点下方按钮花鱼干升级猫"
+	intro_lbl.text = "老鼠夜袭猫咖！\n\n波间商店抽猫 · 凑羁绊 · 升星\n\n按 1 / 2 / 3 放大招"
 	result_lbl = _mk_label(Vector2(440, 300), "", 44, Color(1, 1, 1))
 	result_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	result_lbl.visible = false
@@ -215,6 +253,168 @@ func _mk_label(pos: Vector2, txt: String, sz: int, col: Color) -> Label:
 	hud_layer.add_child(l)
 	return l
 
+# ---------- 商店 ----------
+
+func _build_shop() -> void:
+	shop_layer = CanvasLayer.new()
+	shop_layer.layer = 20
+	add_child(shop_layer)
+	var panel := Panel.new()
+	panel.position = Vector2(290, 140)
+	panel.size = Vector2(700, 420)
+	shop_layer.add_child(panel)
+	shop_title = Label.new()
+	shop_title.position = Vector2(300, 150)
+	shop_title.size = Vector2(680, 34)
+	shop_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	shop_title.add_theme_font_override("font", _font)
+	shop_title.add_theme_font_size_override("font_size", 24)
+	shop_title.add_theme_color_override("font_color", Color(1.0, 0.9, 0.6))
+	shop_layer.add_child(shop_title)
+	for i in 3:
+		var b := Button.new()
+		b.position = Vector2(320 + i * 220, 200)
+		b.size = Vector2(200, 180)
+		b.add_theme_font_override("font", _font)
+		b.add_theme_font_size_override("font_size", 17)
+		b.pressed.connect(_buy_slot.bind(i))
+		shop_layer.add_child(b)
+		shop_btns.append(b)
+	refresh_btn = Button.new()
+	refresh_btn.position = Vector2(320, 400)
+	refresh_btn.size = Vector2(200, 46)
+	refresh_btn.add_theme_font_override("font", _font)
+	refresh_btn.add_theme_font_size_override("font_size", 17)
+	refresh_btn.pressed.connect(_refresh_shop)
+	shop_layer.add_child(refresh_btn)
+	expand_btn = Button.new()
+	expand_btn.position = Vector2(540, 400)
+	expand_btn.size = Vector2(200, 46)
+	expand_btn.add_theme_font_override("font", _font)
+	expand_btn.add_theme_font_size_override("font_size", 17)
+	expand_btn.pressed.connect(_expand_slots)
+	shop_layer.add_child(expand_btn)
+	start_btn = Button.new()
+	start_btn.position = Vector2(760, 400)
+	start_btn.size = Vector2(200, 46)
+	start_btn.add_theme_font_override("font", _font)
+	start_btn.add_theme_font_size_override("font_size", 17)
+	start_btn.pressed.connect(_start_next_wave)
+	shop_layer.add_child(start_btn)
+	shop_layer.visible = false
+
+func _open_shop() -> void:
+	state = "shop"
+	shop_layer.visible = true
+	_refresh_shop(false)  # 首次免费刷新
+
+func _refresh_shop(charge := true) -> void:
+	if charge:
+		var cost: int = SHOP_SCRIPT.refresh_cost(wave)
+		if fish < cost:
+			float_text("鱼干不足，刷新要 %d" % cost, Vector2(640, 330), Color(1.0, 0.6, 0.5), 18, 0.8, -40.0)
+			return
+		fish -= cost
+	shop_slots = SHOP_SCRIPT.roll_slots(["daju", "yetong", "yunduo"], CAT_DATA_SCRIPT.CATS, _shop_rng, _ssr_seen, wave)
+	for i in 3:
+		var id: String = shop_slots[i]
+		if CAT_DATA_SCRIPT.CATS[id]["rarity"] == "SSR":
+			_ssr_seen = true
+	_shop_update_ui()
+
+func _shop_update_ui() -> void:
+	shop_title.text = "猫咖门口 · 第 %d 波结束 · 鱼干 %d" % [maxi(wave, 0), fish]
+	for i in 3:
+		var id: String = shop_slots[i]
+		var b: Button = shop_btns[i]
+		if id == "":
+			b.text = ""
+			b.disabled = true
+			continue
+		var conf: Dictionary = CAT_DATA_SCRIPT.CATS[id]
+		var cost: int = SHOP_SCRIPT.cat_cost(conf["rarity"])
+		var owned: int = 0
+		var cu: Variant = null
+		for j in roster.size():
+			if roster[j] == id:
+				owned += 1
+				cu = cat_units[j]
+		var star_txt: String = ""
+		if cu != null and is_instance_valid(cu):
+			star_txt = " ★%d" % cu.star if cu.star > 0 else ""
+		b.text = "%s\n%s · %s\n%d 鱼干%s" % [
+			conf["name"], CAT_DATA_SCRIPT.RARITY_NAMES[conf["rarity"]],
+			"升星" if owned > 0 else "新猫", cost, star_txt,
+		]
+		b.disabled = fish < cost
+	var rc: int = SHOP_SCRIPT.refresh_cost(wave)
+	refresh_btn.text = "刷新 %d 鱼干" % rc
+	refresh_btn.disabled = fish < rc
+	var ec: int = 99999
+	if slots_cap - 3 < SHOP_SCRIPT.SLOT_COST.size():
+		ec = SHOP_SCRIPT.SLOT_COST[slots_cap - 3]
+	expand_btn.text = "扩容咖位 %d 鱼干" % ec if slots_cap < 8 else "咖位已满"
+	expand_btn.disabled = fish < ec or slots_cap >= 8
+	start_btn.text = "开始第 %d 波" % (wave + 1)
+
+func _buy_slot(i: int) -> void:
+	if state != "shop":
+		return
+	var id: String = shop_slots[i]
+	if id == "":
+		return
+	var conf: Dictionary = CAT_DATA_SCRIPT.CATS[id]
+	var cost: int = SHOP_SCRIPT.cat_cost(conf["rarity"])
+	if fish < cost:
+		return
+	var owned_idx: int = -1
+	for j in roster.size():
+		if roster[j] == id:
+			owned_idx = j
+			break
+	if owned_idx >= 0:
+		# 同名 = 升星
+		var cu: Variant = cat_units[owned_idx]
+		if cu.star >= SHOP_SCRIPT.STAR_MAX:
+			float_text("%s 已满星！" % conf["name"], Vector2(640, 330), Color(1.0, 0.85, 0.5), 18, 0.8, -40.0)
+			return
+		fish -= cost
+		cu.star_up()
+		float_text("%s 升星！★%d" % [conf["name"], cu.star], cu.global_position + Vector2(0, -50), Color(1.0, 0.9, 0.4), 18, 0.8, -40.0)
+		fx_burst(cu.global_position, Color(1.0, 0.9, 0.5), 10)
+		sfx_play("pickup")
+		shop_slots[i] = ""
+	else:
+		if roster.size() >= slots_cap:
+			float_text("咖位已满，先扩容！", Vector2(640, 330), Color(1.0, 0.6, 0.5), 18, 0.8, -40.0)
+			return
+		fish -= cost
+		_add_cat_to_roster(id)
+		float_text("%s 加入猫咖！" % conf["name"], Vector2(640, 330), Color(1.0, 0.9, 0.4), 20, 1.0, -40.0)
+		fx_burst(DEFENSE_SPOTS[roster.size() - 1], Color(1.0, 0.9, 0.5), 12)
+		sfx_play("pickup")
+		shop_slots[i] = ""
+	_recompute_bonds()
+	_shop_update_ui()
+
+func _expand_slots() -> void:
+	var ec: int = 99999
+	if slots_cap - 3 < SHOP_SCRIPT.SLOT_COST.size():
+		ec = SHOP_SCRIPT.SLOT_COST[slots_cap - 3]
+	if slots_cap >= 8 or fish < ec:
+		return
+	fish -= ec
+	slots_cap += 1
+	float_text("咖位 +1（%d/%d）" % [slots_cap, 8], Vector2(640, 330), Color(1.0, 0.9, 0.4), 20, 1.0, -40.0)
+	sfx_play("pickup")
+	_shop_update_ui()
+
+func _start_next_wave() -> void:
+	if state != "shop":
+		return
+	shop_layer.visible = false
+	_start_wave(wave + 1)
+
 # ---------- 波次 ----------
 
 func wave_config(w: int) -> Dictionary:
@@ -229,6 +429,11 @@ func wave_config(w: int) -> Dictionary:
 		8: {"count": 34, "fast_p": 0.30, "fat_p": 0.12, "big_n": 3, "interval": 0.65},
 		9: {"count": 38, "fast_p": 0.35, "fat_p": 0.15, "big_n": 3, "interval": 0.55},
 		10: {"count": 44, "fast_p": 0.35, "fat_p": 0.18, "big_n": 4, "interval": 0.45},
+		11: {"count": 48, "fast_p": 0.38, "fat_p": 0.20, "big_n": 4, "interval": 0.45},
+		12: {"count": 52, "fast_p": 0.40, "fat_p": 0.22, "big_n": 5, "interval": 0.42},
+		13: {"count": 56, "fast_p": 0.42, "fat_p": 0.25, "big_n": 5, "interval": 0.40},
+		14: {"count": 60, "fast_p": 0.45, "fat_p": 0.28, "big_n": 6, "interval": 0.38},
+		15: {"count": 66, "fast_p": 0.45, "fat_p": 0.30, "big_n": 7, "interval": 0.35},
 	}
 	return confs[w]
 
@@ -265,8 +470,7 @@ func _wave_clear() -> void:
 	if wave >= TOTAL_WAVES:
 		_end_game(true)
 	else:
-		state = "prep"
-		prep_timer = PREP_TIME
+		_open_shop()
 
 func _check_clear() -> void:
 	if state == "wave" and _spawn_queue.is_empty() and enemies.is_empty():
@@ -305,31 +509,19 @@ func heal_heart() -> void:
 		fish += 30
 		float_text("心已满 +30 鱼干", Vector2(1240, 560), Color(1.0, 0.85, 0.45), 20, 0.9, -40.0)
 
-# ---------- 技能与升级 ----------
+# ---------- 技能 ----------
 
 func _on_skill(idx: int) -> void:
-	var t: Variant = towers[idx]
-	if game_over or not is_instance_valid(t):
+	if idx >= cat_units.size():
 		return
-	if t._skill_timer > 0.0:
+	var cu: Variant = cat_units[idx]
+	if game_over or not is_instance_valid(cu):
+		return
+	if cu._skill_timer > 0.0:
 		sfx_play("hurt")
 		return
-	t._skill_timer = t.skill_cd
-	t.cast_skill()
-
-func _on_upgrade_btn(idx: int) -> void:
-	var t: Variant = towers[idx]
-	var cost: int = t.upgrade_cost()
-	if cost < 0:
-		return
-	if fish >= cost:
-		fish -= cost
-		t.apply_upgrade()
-		float_text("升级成功！", t.global_position + Vector2(0, -50), Color(1.0, 0.9, 0.4), 18, 0.8, -40.0)
-		fx_burst(t.global_position, Color(1.0, 0.9, 0.5), 10)
-		sfx_play("pickup")
-	else:
-		float_text("鱼干不足", t.global_position + Vector2(0, -50), Color(1.0, 0.6, 0.5), 16, 0.7, -40.0)
+	cu._skill_timer = cu.skill_cd
+	cu.cast_skill()
 
 # ---------- 效果 ----------
 
@@ -376,7 +568,8 @@ func sfx_play(which: String) -> void:
 func _end_game(win: bool) -> void:
 	game_over = true
 	state = "over"
-	print("[RESULT] win=", win, " hearts=", hearts, " fish=", fish, " wave=", wave)
+	shop_layer.visible = false
+	print("[RESULT] win=", win, " hearts=", hearts, " fish=", fish, " wave=", wave, " roster=", roster)
 	result_lbl.visible = true
 	result_sub.visible = true
 	if win:
@@ -403,7 +596,6 @@ func _unhandled_input(event: InputEvent) -> void:
 # ---------- 主循环 ----------
 
 func _process(delta: float) -> void:
-	# 视觉 QA 截图
 	if _shot_at > 0.0:
 		_shot_at -= delta
 		if _shot_at <= 0.0:
@@ -415,7 +607,6 @@ func _process(delta: float) -> void:
 			img.save_png(dir_name + "/shot.png")
 			get_tree().quit()
 			return
-	# 性能 QA
 	if _perf_t > 0.0:
 		_perf_t -= delta
 		_perf_frames += 1
@@ -424,22 +615,19 @@ func _process(delta: float) -> void:
 			print("[PERF] avg_fps=", 1.0 / (_perf_sum / maxf(_perf_frames, 1)), " frames=", _perf_frames)
 			get_tree().quit()
 			return
-	# 平衡性自动测试
 	if _auto_mode != "" and not game_over:
 		_auto_drive()
-	# 震屏
 	if _shake_t > 0.0:
 		_shake_t -= delta
 		world.position = Vector2(randf_range(-1, 1), randf_range(-1, 1)) * _shake_mag * exp(-_shake_t * 2.0)
 	else:
 		world.position = Vector2.ZERO
-	# 状态机
 	if not game_over:
 		match state:
 			"intro":
 				intro_timer -= delta
 				if intro_timer <= 0.0:
-					_start_wave(1)
+					_open_shop()
 			"wave":
 				if not _spawn_queue.is_empty():
 					_spawn_timer -= delta
@@ -447,14 +635,8 @@ func _process(delta: float) -> void:
 						_spawn_one()
 						_spawn_timer = wave_config(wave)["interval"]
 				_check_clear()
-			"prep":
-				prep_timer -= delta
-				if prep_timer <= 0.0:
-					_start_wave(wave + 1)
-	# 天色：深夜 → 黎明
-	var t: float = clampf((wave - 1.0) / TOTAL_WAVES, 0.0, 1.0)
-	if state == "wave":
-		t = clampf((wave - 0.5) / TOTAL_WAVES, 0.0, 1.0)
+			"shop":
+				pass  # 商店期无限时，等玩家点开始
 	queue_redraw()
 	_refresh_hud()
 
@@ -464,40 +646,28 @@ func _refresh_hud() -> void:
 	heart_lbl.text = "心 %d" % hearts
 	match state:
 		"intro":
-			state_lbl.text = "老鼠快来了，猫咪们各就各位！\n按 1/2/3 放技能 · 点下方按钮花鱼干升级"
+			state_lbl.text = "老鼠快来了，猫咪们各就各位！"
 		"wave":
 			state_lbl.text = "第 %d 波进攻中！" % wave
-		"prep":
-			state_lbl.text = "第 %d 波结束 · %d 秒后下一波" % [wave, ceili(prep_timer)]
+		"shop":
+			state_lbl.text = "波间休整：抽猫 · 凑羁绊 · 升星"
 		"over":
 			state_lbl.text = ""
-	for i in 3:
-		var tw: Variant = towers[i]
-		var cost: int = tw.upgrade_cost()
-		if cost >= 0:
-			btn_ui[i].text = "%s Lv%d  升级 %d 鱼干" % [tw.CATS[tw.kind]["name"], tw.level, cost]
-			btn_ui[i].disabled = fish < cost
-		else:
-			btn_ui[i].text = "%s Lv%d MAX" % [tw.CATS[tw.kind]["name"], tw.level]
-			btn_ui[i].disabled = true
-		var sk: Variant = tw
-		if sk._skill_timer > 0.0:
-			btn_labels[i].text = "%d.%s  冷却 %.0f 秒" % [i + 1, sk.CATS[sk.kind]["skill"], ceili(sk._skill_timer)]
-		else:
-			btn_labels[i].text = "%d.%s  就绪！(%s)" % [i + 1, sk.CATS[sk.kind]["skill"], sk.CATS[sk.kind]["skill_desc"]]
-		btn_labels[i].add_theme_color_override("font_color", Color(0.6, 0.9, 0.6) if sk._skill_timer <= 0.0 else Color(0.75, 0.75, 0.8))
-		# 技能键标签（猫脚下，随冷却刷新）
-		if sk._skill_timer > 0.0:
-			skill_key_labels[i].text = "[%d] %s · 冷却 %.0fs" % [i + 1, sk.CATS[sk.kind]["skill"], ceili(sk._skill_timer)]
-			skill_key_labels[i].add_theme_color_override("font_color", Color(0.72, 0.72, 0.8))
-		else:
-			skill_key_labels[i].text = "[%d] %s · 就绪！" % [i + 1, sk.CATS[sk.kind]["skill"]]
-			skill_key_labels[i].add_theme_color_override("font_color", Color(0.55, 0.95, 0.6))
-	skill_lbl.text = "大橘(1) 单体猛攻 · 夜瞳(2) 诅咒减速 · 云朵(3) 光环+回心    R 重开"
+	# 阵容栏
+	var parts: Array = []
+	for i in roster.size():
+		var conf: Dictionary = CAT_DATA_SCRIPT.CATS[roster[i]]
+		var cu: Variant = cat_units[i]
+		var star_txt: String = "★%d" % cu.star if cu.star > 0 else ""
+		parts.append("%s%s" % [conf["name"], star_txt])
+	roster_lbl.text = "阵容(%d/%d)：%s" % [roster.size(), slots_cap, " ".join(parts)]
+	# 羁绊栏
+	bond_lbl.text = "羁绊：%s" % (_bond_text() if not _bond_active.is_empty() else "暂无")
+	# 技能提示
+	skill_lbl.text = "技能键(1/2/3)：大橘泰山压顶 · 夜瞳夜之恐惧 · 云朵温柔之光    R 重开"
 	intro_lbl.visible = state == "intro"
 
 func _draw() -> void:
-	# 夜色背景
 	var t: float = clampf((wave - 1.0) / TOTAL_WAVES, 0.0, 1.0)
 	if state == "wave":
 		t = clampf((wave - 0.5) / TOTAL_WAVES, 0.0, 1.0)
@@ -505,17 +675,14 @@ func _draw() -> void:
 	draw_rect(Rect2(0, 0, 1280, 720), bg)
 	for g in _grass:
 		draw_circle(g["pos"], g["size"], g["c"])
-	# 蜿蜒小路
 	for i in range(PATH_POINTS.size() - 1):
 		var a: Vector2 = PATH_POINTS[i]
 		var b: Vector2 = PATH_POINTS[i + 1]
 		draw_line(a, b, Color(0.42, 0.34, 0.24), 46.0)
 	for i in range(PATH_POINTS.size() - 1):
 		draw_line(PATH_POINTS[i], PATH_POINTS[i + 1], Color(0.55, 0.47, 0.34), 3.0)
-	# 洞口
 	draw_circle(PATH_POINTS[0], 24.0, Color(0.05, 0.05, 0.08))
 	draw_arc(PATH_POINTS[0], 24.0, 0, TAU, 20, Color(0.3, 0.28, 0.24), 3.0)
-	# 猫咖小屋
 	var house := Rect2(1150, 580, 180, 90)
 	draw_rect(house, Color(0.4, 0.3, 0.2))
 	draw_colored_polygon(PackedVector2Array([
