@@ -25,8 +25,9 @@ miaoxing/
 │   ├── bond.gd          # 羁绊引擎：基础三系计算 + 中文描述
 │   ├── shop_logic.gd    # 商店：抽卡权重/价格/刷新费/扩容费/升星
 │   ├── tower.gd         # v0.3 旧三猫塔脚本（已被 cat_unit.gd 取代，留档）
-│   ├── enemy_td.gd      # 老鼠：普通/快/胖/大 四类，沿路径行进
-│   ├── projectile.gd    # 毛球子弹
+│   ├── enemy_td.gd      # 老鼠：七类（普通/快/胖/大/钻地/举盾/鼠王），沿路径行进
+│   ├── projectile.gd    # 毛球子弹（v0.7 近战化后未引用，留档）
+│   ├── item_data.gd     # 装备：6 件玩具×3 品质（v0.7）
 │   ├── burst.gd         # 粒子爆发
 │   ├── float_text.gd    # 伤害飘字
 │   └── (v0.2 幸存者版旧脚本：main/player/enemy/bullet/pickup/background.gd，留作资产)
