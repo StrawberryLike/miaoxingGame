@@ -29,17 +29,16 @@ func setup(p_main: Variant, p_kind: int, p_wave: int) -> void:
 	kind = p_kind
 	var conf: Dictionary = KIND_CONF[p_kind]
 	hp = conf["hp"] * (1.0 + p_wave * 0.06)
-	# 平衡性测试后门：DEBUG_HARD 环境变量放大敌人（正常游玩不存在该变量，无影响）
-	if OS.get_environment("DEBUG_HARD") != "":
-		hp *= 10.0
-		max_hp = hp
-		base_speed = conf["speed"] * 1.6
-		return
 	max_hp = hp
 	base_speed = conf["speed"]
 	fish = conf["fish"]
 	path_points = main.PATH_POINTS
 	_recalc_segs()
+	# 平衡性测试后门：DEBUG_HARD 环境变量放大敌人（正常游玩不存在该变量，无影响）
+	if OS.get_environment("DEBUG_HARD") != "":
+		hp *= 10.0
+		max_hp = hp
+		base_speed = conf["speed"] * 1.6
 
 func _recalc_segs() -> void:
 	_seg_lens.clear()
