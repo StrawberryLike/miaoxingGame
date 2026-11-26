@@ -236,6 +236,12 @@ func _ready() -> void:
 	_auto_mode = OS.get_environment("AUTO_MODE")
 	_shot_at = OS.get_environment("SHOT_AT").to_float()
 	_perf_t = OS.get_environment("PERF_TEST").to_float()
+	# SHOT_UI 测试后门：book/cafe 直接打开对应 UI（配 SHOT_AT 截图用，正常游玩零影响）
+	var shot_ui: String = OS.get_environment("SHOT_UI")
+	if shot_ui == "book":
+		_open_book()
+	elif shot_ui == "cafe":
+		_open_cafe()
 	# WARP_WAVE 测试后门：直接跳到第 N 波（跳过 intro 与前置波次，配 SHOT_AT 短时截图用）
 	var warp_w: int = OS.get_environment("WARP_WAVE").to_int()
 	_spam_spawn = OS.get_environment("SPAM") != ""
