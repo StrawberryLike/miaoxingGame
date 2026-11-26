@@ -59,6 +59,9 @@ var _grass: Array = []
 var _sfx_last: Dictionary = {}
 var _auto_mode: String = ""
 var _shot_at: float = 0.0   # SHOT_AT 环境变量：第 N 秒截图后退出（视觉 QA 测试后门）
+var _perf_t: float = 0.0    # PERF_TEST 环境变量：跑 N 秒后打印平均 FPS 退出（性能测试后门）
+var _perf_frames: int = 0
+var _perf_sum: float = 0.0
 
 # HUD
 var _font: SystemFont
@@ -147,6 +150,8 @@ func _ready() -> void:
 	_auto_mode = OS.get_environment("AUTO_MODE")
 	# 视觉 QA：SHOT_AT 秒数后截图退出
 	_shot_at = OS.get_environment("SHOT_AT").to_float()
+	# 性能 QA：PERF_TEST 秒数后统计 FPS 退出
+	_perf_t = OS.get_environment("PERF_TEST").to_float()
 
 # 自动驾驶：skills=技能 CD 好就放；full=技能+有钱就升最便宜的猫
 func _auto_drive() -> void:
@@ -406,6 +411,15 @@ func _process(delta: float) -> void:
 			if not DirAccess.dir_exists_absolute(ProjectSettings.globalize_path(dir_name)):
 				DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dir_name))
 			img.save_png(dir_name + "/shot.png")
+			get_tree().quit()
+			return
+	# 性能 QA
+	if _perf_t > 0.0:
+		_perf_t -= delta
+		_perf_frames += 1
+		_perf_sum += delta
+		if _perf_t <= 0.0:
+			print("[PERF] avg_fps=", 1.0 / (_perf_sum / maxf(_perf_frames, 1)), " frames=", _perf_frames)
 			get_tree().quit()
 			return
 	# 平衡性自动测试
