@@ -68,6 +68,9 @@ var state_lbl: Label
 var skill_lbl: Label
 var btn_labels: Array[Label] = []
 var btn_ui: Array[Button] = []
+var tower_names: Array = []       # 猫名牌（world 层）
+var skill_key_labels: Array = []  # 技能键标签（world 层）
+var intro_lbl: Label              # 开场大字（hud 层）
 var result_lbl: Label
 var result_sub: Label
 
@@ -107,6 +110,26 @@ func _ready() -> void:
 		world.add_child(t)
 		t.setup(self, i, TOWER_SPOTS[i])
 		towers.append(t)
+		# 猫名牌（头顶）
+		var nl := Label.new()
+		nl.position = TOWER_SPOTS[i] + Vector2(-90, -56)
+		nl.size = Vector2(180, 26)
+		nl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		nl.add_theme_font_override("font", _font)
+		nl.add_theme_font_size_override("font_size", 20)
+		nl.text = "%s · %s" % [t.CATS[i]["name"], t.CATS[i]["role"]]
+		nl.add_theme_color_override("font_color", Color(1.0, 0.95, 0.7))
+		world.add_child(nl)
+		tower_names.append(nl)
+		# 技能键标签（脚下）
+		var sl := Label.new()
+		sl.position = TOWER_SPOTS[i] + Vector2(-90, 34)
+		sl.size = Vector2(180, 22)
+		sl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		sl.add_theme_font_override("font", _font)
+		sl.add_theme_font_size_override("font_size", 16)
+		world.add_child(sl)
+		skill_key_labels.append(sl)
 	# 猫咖名牌
 	var sign := Label.new()
 	sign.position = Vector2(1170, 640)
@@ -160,6 +183,12 @@ func _build_hud() -> void:
 		var lbl := _mk_label(Vector2(20 + i * 260, 650), "", 16, Color(0.85, 0.9, 1.0))
 		btn_labels.append(lbl)
 	skill_lbl = _mk_label(Vector2(20, 676), "", 16, Color(0.75, 0.85, 1.0))
+	# 开场大字（intro 期间显示）
+	intro_lbl = _mk_label(Vector2(390, 230), "", 30, Color(1.0, 0.95, 0.8))
+	intro_lbl.size = Vector2(500, 200)
+	intro_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	intro_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	intro_lbl.text = "三只猫同时守家，不用切换！\n\n按 1 / 2 / 3 放它们的大招\n\n点下方按钮花鱼干升级猫"
 	result_lbl = _mk_label(Vector2(440, 300), "", 44, Color(1, 1, 1))
 	result_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	result_lbl.visible = false
@@ -426,7 +455,15 @@ func _refresh_hud() -> void:
 		else:
 			btn_labels[i].text = "%d.%s  就绪！(%s)" % [i + 1, sk.CATS[sk.kind]["skill"], sk.CATS[sk.kind]["skill_desc"]]
 		btn_labels[i].add_theme_color_override("font_color", Color(0.6, 0.9, 0.6) if sk._skill_timer <= 0.0 else Color(0.75, 0.75, 0.8))
+		# 技能键标签（猫脚下，随冷却刷新）
+		if sk._skill_timer > 0.0:
+			skill_key_labels[i].text = "[%d] %s · 冷却 %.0fs" % [i + 1, sk.CATS[sk.kind]["skill"], ceili(sk._skill_timer)]
+			skill_key_labels[i].add_theme_color_override("font_color", Color(0.72, 0.72, 0.8))
+		else:
+			skill_key_labels[i].text = "[%d] %s · 就绪！" % [i + 1, sk.CATS[sk.kind]["skill"]]
+			skill_key_labels[i].add_theme_color_override("font_color", Color(0.55, 0.95, 0.6))
 	skill_lbl.text = "大橘(1) 单体猛攻 · 夜瞳(2) 诅咒减速 · 云朵(3) 光环+回心    R 重开"
+	intro_lbl.visible = state == "intro"
 
 func _draw() -> void:
 	# 夜色背景

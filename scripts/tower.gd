@@ -5,17 +5,17 @@ enum CatKind { ORANGE, BLACK, RAGDOLL }
 
 const CATS := {
 	CatKind.ORANGE: {
-		"name": "大橘", "color": Color(0.91, 0.58, 0.24), "belly": Color(1.0, 0.92, 0.75),
+		"name": "大橘", "role": "单体猛攻", "color": Color(0.91, 0.58, 0.24), "belly": Color(1.0, 0.92, 0.75),
 		"range": 210.0, "interval": 0.75, "damage": 22.0, "proj_speed": 480.0,
 		"skill": "泰山压顶", "skill_cd": 20.0, "skill_desc": "对全场老鼠造成重击伤害",
 	},
 	CatKind.BLACK: {
-		"name": "夜瞳", "color": Color(0.20, 0.19, 0.26), "belly": Color(0.42, 0.40, 0.50),
+		"name": "夜瞳", "role": "诅咒减速", "color": Color(0.20, 0.19, 0.26), "belly": Color(0.42, 0.40, 0.50),
 		"range": 170.0, "interval": 1.1, "damage": 8.0, "proj_speed": 0.0,
 		"skill": "夜之恐惧", "skill_cd": 24.0, "skill_desc": "全场减速 3 秒 + 圈内伤害",
 	},
 	CatKind.RAGDOLL: {
-		"name": "云朵", "color": Color(0.92, 0.90, 0.86), "belly": Color(0.99, 0.97, 0.94),
+		"name": "云朵", "role": "光环治疗", "color": Color(0.92, 0.90, 0.86), "belly": Color(0.99, 0.97, 0.94),
 		"range": 220.0, "interval": 1.0, "damage": 2.0, "proj_speed": 0.0,
 		"skill": "温柔之光", "skill_cd": 28.0, "skill_desc": "猫咖回复 1 点爱心",
 	},
