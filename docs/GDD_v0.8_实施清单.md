@@ -2,6 +2,7 @@
 
 > 状态：📝 草稿待拍板 ｜ 依据：GDD v3 第 8/9 章 + 5.1 图鉴池 ｜ 日期：2026-11-26
 > 工作流：文档拍板 → 动代码（拍板前不动 v0.8 代码）
+> 更新（2026-11-26 晚）：v0.9 画面设计已先行落地，其中**主菜单三入口已实现**（main_td.gd 内建菜单层，图鉴/猫咖按钮灰置待 v0.8 激活）——**Q4 已事实完成**，剩 Q1/Q2/Q3 待拍板；第 4 节文件清单中 main_menu.tscn 行相应作废。
 
 ## 1. 一句话目标
 
@@ -64,7 +65,7 @@
 
 | 文件 | 动作 |
 |---|---|
-| scenes/main_menu.tscn + scripts/main_menu.gd | 新建：主菜单（开始/猫咖/图鉴/退出） |
+| scenes/main_menu.tscn + scripts/main_menu.gd | ✅ v0.9 已实现（main_td.gd 内建菜单层，含 Logo/开始/灰置图鉴/灰置猫咖）；v0.8 只需激活两按钮 |
 | scenes/cat_cafe.tscn + scripts/cat_cafe.gd | 新建：猫咖界面（领养/设施/客人） |
 | scenes/encyclopedia.tscn + scripts/encyclopedia.gd | 新建：图鉴页 |
 | scripts/meta_data.gd（class_name MetaData） | 新建：存档读写/领养/设施/客人/结算换算（纯逻辑可单测） |
