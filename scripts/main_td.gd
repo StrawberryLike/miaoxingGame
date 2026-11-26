@@ -499,6 +499,7 @@ func _mk_menu_btn(pos: Vector2, txt: String) -> Button:
 	return b
 
 func _start_game() -> void:
+	sfx_play("pickup")  # v0.9 菜单按钮点击音
 	menu_layer.visible = false
 	state = "intro"
 	intro_timer = 5.0
