@@ -190,11 +190,18 @@ func _bond_text() -> String:
 # ---------- 自动驾驶（平衡测试） ----------
 
 func _auto_drive() -> void:
+	if _auto_mode == "passive":
+		if state == "shop":
+			_start_next_wave()  # 被动档：只开波，不买猫不放技能（挂机难度基线）
+		return
 	if _auto_mode == "skills" or _auto_mode == "full":
 		for i in mini(3, roster.size()):
 			var cu: Variant = cat_units[i]
 			if is_instance_valid(cu) and cu._skill_timer <= 0.0:
 				_on_skill(i)
+	if _auto_mode == "skills":
+		if state == "shop":
+			_start_next_wave()  # skills 档：只放技能不买猫，商店期自动开波
 	if _auto_mode == "full":
 		if state == "shop":
 			# 自动买：依次尝试 3 格中买得起的
