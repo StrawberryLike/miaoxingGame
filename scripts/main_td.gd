@@ -82,6 +82,7 @@ var _perf_sum: float = 0.0
 # 商店状态
 var shop_slots: Array = []          # 3 个猫 id（"" = 空格）
 var shop_btns: Array[Button] = []
+var shop_icons: Array[TextureRect] = []
 var refresh_btn: Button
 var expand_btn: Button
 var start_btn: Button
@@ -333,9 +334,18 @@ func _build_shop() -> void:
 	shop_title.add_theme_color_override("font_color", Color(1.0, 0.9, 0.6))
 	shop_layer.add_child(shop_title)
 	for i in 3:
+		# 猫头像（v0.7.5：精灵图；无图则空白）
+		var icon := TextureRect.new()
+		icon.position = Vector2(322 + i * 220, 168)
+		icon.size = Vector2(196, 116)
+		icon.expand_mode = TextureRect.EXPAND_KEEP_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		shop_layer.add_child(icon)
+		shop_icons.append(icon)
 		var b := Button.new()
-		b.position = Vector2(320 + i * 220, 200)
-		b.size = Vector2(200, 180)
+		b.position = Vector2(320 + i * 220, 292)
+		b.size = Vector2(200, 88)
 		b.add_theme_font_override("font", _font)
 		b.add_theme_font_size_override("font_size", 17)
 		b.pressed.connect(_buy_slot.bind(i))
@@ -390,10 +400,14 @@ func _shop_update_ui() -> void:
 	for i in 3:
 		var id: String = shop_slots[i]
 		var b: Button = shop_btns[i]
+		var ic: TextureRect = shop_icons[i]
 		if id == "":
 			b.text = ""
 			b.disabled = true
+			ic.texture = null
 			continue
+		var tex_path: String = "res://assets/sprites/cat_" + id + ".png"
+		ic.texture = load(tex_path) if ResourceLoader.exists(tex_path) else null
 		var conf: Dictionary = CAT_DATA_SCRIPT.CATS[id]
 		var cost: int = SHOP_SCRIPT.cat_cost(conf["rarity"])
 		var owned: int = 0
