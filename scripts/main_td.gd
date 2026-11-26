@@ -58,7 +58,7 @@ var enemies: Array = []
 var roster: Array = []          # 上阵猫 id（顺序=站位）
 var cat_units: Array = []       # 对应 CatUnit 实例
 var slots_cap: int = 3          # 咖位
-var state: String = "intro"
+var state: String = "menu"
 var wave: int = 0
 var hearts: int = MAX_HEARTS
 var fish: int = 0
@@ -155,6 +155,7 @@ func _ready() -> void:
 			"c": Color(0.25, 0.34, 0.15, rng.randf_range(0.25, 0.7)),
 		})
 	# 首发三猫（Q2 定案：固定 大橘+夜瞳+云朵）
+	_build_menu()  # v0.9 主菜单
 	_build_hud()  # 先建 HUD：名牌挂在 hud_layer 上
 	for id in ["daju", "yetong", "yunduo"]:
 		_add_cat_to_roster(id)
@@ -256,6 +257,9 @@ func _bond_text() -> String:
 # ---------- 自动驾驶（平衡测试） ----------
 
 func _auto_drive() -> void:
+	if state == "menu":
+		_start_game()  # v0.9 自动驾驶从主菜单点开始
+		return
 	if state == "prep":
 		_start_wave(1)  # 自动驾驶跳过 30 秒布防
 		return
@@ -368,6 +372,108 @@ func _mk_label(pos: Vector2, txt: String, sz: int, col: Color) -> Label:
 	return l
 
 # ---------- 商店 ----------
+
+# 主菜单（v0.9）
+var menu_layer: CanvasLayer
+var menu_bg: TextureRect
+
+func _build_menu() -> void:
+	menu_layer = CanvasLayer.new()
+	menu_layer.layer = 30
+	add_child(menu_layer)
+	# 背景：优先 AI 猫咖夜景图，否则程序绘制
+	menu_bg = TextureRect.new()
+	menu_bg.position = Vector2(0, 0)
+	menu_bg.size = Vector2(1280, 720)
+	menu_bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	menu_bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	if ResourceLoader.exists("res://assets/sprites/bg_menu.png"):
+		menu_bg.texture = load("res://assets/sprites/bg_menu.png")
+	else:
+		menu_bg.texture = null
+		var fb := ColorRect.new()
+		fb.position = Vector2.ZERO
+		fb.size = Vector2(1280, 720)
+		fb.color = Color(0.08, 0.1, 0.18)
+		menu_layer.add_child(fb)
+	menu_layer.add_child(menu_bg)
+	var dim := ColorRect.new()
+	dim.position = Vector2(0, 0)
+	dim.size = Vector2(1280, 720)
+	dim.color = Color(0.0, 0.0, 0.06, 0.3)
+	menu_layer.add_child(dim)
+	# Logo
+	var logo := Label.new()
+	logo.position = Vector2(0, 150)
+	logo.size = Vector2(1280, 90)
+	logo.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	logo.add_theme_font_override("font", _font)
+	logo.add_theme_font_size_override("font_size", 64)
+	logo.add_theme_color_override("font_color", Color(1.0, 0.88, 0.5))
+	logo.add_theme_color_override("font_outline_color", Color(0.15, 0.1, 0.02, 0.95))
+	logo.add_theme_constant_override("outline_size", 8)
+	logo.text = "招财猫咖啡"
+	menu_layer.add_child(logo)
+	var sub := Label.new()
+	sub.position = Vector2(0, 250)
+	sub.size = Vector2(1280, 30)
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.add_theme_font_override("font", _font)
+	sub.add_theme_font_size_override("font_size", 18)
+	sub.add_theme_color_override("font_color", Color(0.95, 0.9, 0.75))
+	sub.text = "招募猫咪军团，守住猫咖的 15 个夜晚"
+	menu_layer.add_child(sub)
+	# 三按钮
+	var start_b := _mk_menu_btn(Vector2(490, 330), "开始守夜")
+	start_b.pressed.connect(_start_game)
+	var dex_b := _mk_menu_btn(Vector2(490, 410), "猫咪图鉴 · 敬请期待")
+	dex_b.disabled = true
+	var cafe_b := _mk_menu_btn(Vector2(490, 490), "经营猫咖 · 敬请期待")
+	cafe_b.disabled = true
+	var ver := Label.new()
+	ver.position = Vector2(0, 690)
+	ver.size = Vector2(1280, 20)
+	ver.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ver.add_theme_font_override("font", _font)
+	ver.add_theme_font_size_override("font_size", 13)
+	ver.add_theme_color_override("font_color", Color(0.7, 0.7, 0.7))
+	ver.text = "v0.9 开发中 · 每局 15 波约 20 分钟 · R 键随时重开"
+	menu_layer.add_child(ver)
+
+func _mk_menu_btn(pos: Vector2, txt: String) -> Button:
+	var b := Button.new()
+	b.position = pos
+	b.size = Vector2(300, 56)
+	b.text = txt
+	b.add_theme_font_override("font", _font)
+	b.add_theme_font_size_override("font_size", 22)
+	var bsb := StyleBoxFlat.new()
+	bsb.bg_color = Color(0.32, 0.26, 0.16, 0.92)
+	bsb.border_color = Color(0.85, 0.72, 0.42, 1.0)
+	bsb.set_border_width_all(2)
+	bsb.set_corner_radius_all(14)
+	var bsbh := StyleBoxFlat.new()
+	bsbh.bg_color = Color(0.42, 0.34, 0.2, 0.95)
+	bsbh.border_color = Color(1.0, 0.85, 0.5, 1.0)
+	bsbh.set_border_width_all(2)
+	bsbh.set_corner_radius_all(14)
+	var bsd := StyleBoxFlat.new()
+	bsd.bg_color = Color(0.15, 0.15, 0.2, 0.85)
+	bsd.border_color = Color(0.4, 0.4, 0.45, 1.0)
+	bsd.set_border_width_all(2)
+	bsd.set_corner_radius_all(14)
+	b.add_theme_stylebox_override("normal", bsb)
+	b.add_theme_stylebox_override("hover", bsbh)
+	b.add_theme_stylebox_override("pressed", bsbh)
+	b.add_theme_stylebox_override("disabled", bsd)
+	b.add_theme_color_override("font_disabled_color", Color(0.5, 0.5, 0.55))
+	menu_layer.add_child(b)
+	return b
+
+func _start_game() -> void:
+	menu_layer.visible = false
+	state = "intro"
+	intro_timer = 5.0
 
 func _build_shop() -> void:
 	shop_layer = CanvasLayer.new()
@@ -976,6 +1082,8 @@ func _process(delta: float) -> void:
 		world.position = Vector2.ZERO
 	if not game_over:
 		match state:
+			"menu":
+				pass  # v0.9 主菜单：等点「开始守夜」
 			"intro":
 				intro_timer -= delta
 				if intro_timer <= 0.0:
@@ -1012,10 +1120,13 @@ func _update_scene_tint() -> void:
 		_bg_hole.modulate = tint
 
 func _refresh_hud() -> void:
+	hud_layer.visible = state != "menu"  # v0.9 主菜单时隐藏游戏 HUD
 	wave_lbl.text = "第 %d/%d 波" % [maxi(wave, 1), TOTAL_WAVES]
 	fish_lbl.text = "鱼干 %d" % fish
 	heart_lbl.text = "心 %d" % hearts
 	match state:
+		"menu":
+			state_lbl.text = ""
 		"intro":
 			state_lbl.text = "老鼠快来了，猫咪们各就各位！"
 		"prep":
