@@ -1444,6 +1444,10 @@ func _end_game(win: bool) -> void:
 	var income: int = METADATA_SCRIPT.convert_fish(fish)
 	_save["money"] += income
 	_save["games_played"] += 1
+	# v0.8 补完：局内升星回写存档图鉴星数
+	for cu in cat_units:
+		if is_instance_valid(cu) and cu.star > 0:
+			_save["stars"][cu.cat_id] = maxi(int(_save["stars"].get(cu.cat_id, 0)), cu.star)
 	_guest = METADATA_SCRIPT.roll_guest(_save)
 	var guest_txt: String = ""
 	if not _guest.is_empty():
