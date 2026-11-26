@@ -338,6 +338,7 @@ func _refresh_shop(charge := true) -> void:
 			float_text("鱼干不足，刷新要 %d" % cost, Vector2(640, 330), Color(1.0, 0.6, 0.5), 18, 0.8, -40.0)
 			return
 		fish -= cost
+		sfx_play("pickup")
 	shop_slots = SHOP_SCRIPT.roll_slots(["daju", "yetong", "yunduo"], CAT_DATA_SCRIPT.CATS, _shop_rng, _ssr_seen, wave)
 	for i in 3:
 		var id: String = shop_slots[i]
