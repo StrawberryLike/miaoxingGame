@@ -265,7 +265,13 @@ func cast_skill() -> void:
 			main.float_text("雪狮之鬃！护盾展开", global_position + Vector2(0, -60), Color(0.75, 0.9, 1.0))
 		_:
 			pass
-	main.sfx_play("levelup")
+	# 技能音效映射：打击类/位移类/吼叫类各有专属，其余（buff/治疗）用 levelup
+	var sk_sfx: Dictionary = {
+		"taishan": "kill", "lianhuan": "swipe", "chongzhuang": "dash",
+		"xueqiugun": "swipe", "shanxian": "dash", "feipan": "swipe",
+		"shihou": "roar", "yekong": "hurt", "sajiao": "purr",
+	}
+	main.sfx_play(sk_sfx.get(sk, "levelup"))
 
 func _top_targets(n: int) -> Array:
 	var lst: Array = []
