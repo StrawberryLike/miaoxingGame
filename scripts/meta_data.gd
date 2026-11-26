@@ -28,7 +28,8 @@ const GUEST_CD := 5
 static func default_save() -> Dictionary:
 	return {
 		"money": 0,
-		"adopted": [],
+		# 猫咖开业自带的看板猫：图鉴池 = 首发三猫 + 这两只田园猫 + 后续领养
+		"adopted": ["huzi", "huajuan"],
 		"facilities": {},
 		"stars": {},
 		"guest_cd": {},

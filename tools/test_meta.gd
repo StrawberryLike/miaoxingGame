@@ -20,11 +20,12 @@ func _init() -> void:
 	# 1. default_save 结构
 	var s: Dictionary = MD.default_save()
 	_check("default_save 六字段", s.keys().size() == 6 and s["money"] == 0 and s["games_played"] == 0)
+	_check("默认看板猫 huzi/huajuan", s["adopted"] == ["huzi", "huajuan"])
 
 	# 2. 存档 round-trip（用内存 dict 直接测逻辑；文件读写单独测一次）
 	MD.save_game(s)
 	var s2: Dictionary = MD.load_save()
-	_check("存档 round-trip", s2["money"] == 0 and s2["adopted"].is_empty())
+	_check("存档 round-trip", s2["money"] == 0 and s2["adopted"] == ["huzi", "huajuan"])
 
 	# 3. 结算换算
 	_check("convert_fish 3000→300", MD.convert_fish(3000) == 300)
@@ -33,19 +34,21 @@ func _init() -> void:
 	# 4. 领养
 	s["money"] = 350
 	var r: Dictionary = MD.try_adopt(s, "zhima", CD.CATS)  # SR 300
-	_check("领养 SR 扣 300 成功", r["ok"] and s["money"] == 50 and s["adopted"] == ["zhima"])
+	_check("领养 SR 扣 300 成功", r["ok"] and s["money"] == 50 and s["adopted"] == ["huzi", "huajuan", "zhima"])
 	r = MD.try_adopt(s, "zhima", CD.CATS)
 	_check("重复领养拒绝", not r["ok"] and r["reason"] == "owned")
 	r = MD.try_adopt(s, "shiziwang", CD.CATS)  # SSR 600，只有 50
 	_check("钱不够拒绝", not r["ok"] and r["reason"] == "no_money" and r["cost"] == 600)
 	r = MD.try_adopt(s, "daju", CD.CATS)
 	_check("首发猫不可领养", not r["ok"] and r["reason"] == "owned")
+	r = MD.try_adopt(s, "huzi", CD.CATS)
+	_check("看板猫不可重复领养", not r["ok"] and r["reason"] == "owned")
 	r = MD.try_adopt(s, "nonexist", CD.CATS)
 	_check("未知猫拒绝", not r["ok"] and r["reason"] == "unknown")
 
 	# 5. 图鉴池
 	var p: Array = MD.pool(s)
-	_check("池=首发3+已领1", p.size() == 4 and p.has("zhima") and p.has("daju"))
+	_check("池=首发3+看板2+已领1", p.size() == 6 and p.has("zhima") and p.has("daju") and p.has("huzi"))
 
 	# 6. 设施升级
 	s["money"] = 10000
@@ -70,6 +73,8 @@ func _init() -> void:
 	_check("客人 roll 出有效 id", not g.is_empty() and g.has("id"))
 	var ck: Dictionary = MD.check_guest(s, "artist", s["adopted"])  # want yunduo（首发已有）
 	_check("首发猫满足客人", ck["met"] and ck["reward"] == 40)
+	ck = MD.check_guest(s, "granny", s["adopted"])  # want huajuan（看板已有）
+	_check("看板猫满足客人", ck["met"] and ck["reward"] == 30)
 	var s_no: Dictionary = MD.default_save()
 	ck = MD.check_guest(s_no, "coach", s_no["adopted"])  # want shiziwang 未领养
 	_check("未领养不满足", not ck["met"] and ck["reward"] == 0)

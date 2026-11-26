@@ -43,6 +43,7 @@ const CAT_DATA_SCRIPT := preload("res://scripts/cat_data.gd")
 const SHOP_SCRIPT := preload("res://scripts/shop_logic.gd")
 const BOND_SCRIPT := preload("res://scripts/bond.gd")
 const ITEM_SCRIPT := preload("res://scripts/item_data.gd")
+const METADATA_SCRIPT := preload("res://scripts/meta_data.gd")  # v0.8 局外猫咖 meta
 var _item_rng := RandomNumberGenerator.new()
 var _dawn_now: float = 0.0   # Boss 死后天色瞬间黎明（>0 时 _draw 用全亮）
 var _spam_spawn: bool = false  # SPAM 测试后门：出兵加速
@@ -58,6 +59,15 @@ var enemies: Array = []
 var roster: Array = []          # 上阵猫 id（顺序=站位）
 var cat_units: Array = []       # 对应 CatUnit 实例
 var slots_cap: int = 3          # 咖位
+# v0.8 局外猫咖 meta
+var _save: Dictionary = {}
+var _buffs: Dictionary = {}
+var _pool: Array = []            # 图鉴池 = 首发三猫 + 已领养
+var _guest: Dictionary = {}      # 本局结算客人 {id, conf} 或 {}
+# 猫咖/图鉴 UI 层
+var cafe_layer: CanvasLayer
+var book_layer: CanvasLayer
+var swap_layer: CanvasLayer      # Q2 换猫下场面板
 var state: String = "menu"
 var wave: int = 0
 var hearts: int = MAX_HEARTS
@@ -136,6 +146,11 @@ func _ready() -> void:
 		InputMap.action_add_event("restart", ev)
 	_font = SystemFont.new()
 	_font.font_names = PackedStringArray(["Microsoft YaHei", "SimHei", "Noto Sans CJK SC", "Arial"])
+	# v0.8 局外猫咖 meta：读档 + 设施 buff
+	_save = METADATA_SCRIPT.load_save()
+	_buffs = METADATA_SCRIPT.facility_buffs(_save)
+	_pool = METADATA_SCRIPT.pool(_save)
+	slots_cap = mini(3 + int(_buffs["slots_bonus"]), 8)
 	# v0.9 lo-fi BGM（程序合成 32s 循环，菜单+战斗共用一首）
 	if ResourceLoader.exists("res://assets/music/night_bgm.wav"):
 		_bgm = AudioStreamPlayer.new()
@@ -169,6 +184,13 @@ func _ready() -> void:
 	_build_hud()  # 先建 HUD：名牌挂在 hud_layer 上
 	for id in ["daju", "yetong", "yunduo"]:
 		_add_cat_to_roster(id)
+	# v0.8 设施 buff：豪华猫窝开局白装（逗猫棒套餐攻击在 _recompute_bonds 混入）
+	if int(_buffs["start_items"]) > 0 and cat_units.size() > 0:
+		for _k in int(_buffs["start_items"]):
+			var it: Dictionary = ITEM_SCRIPT.roll(_item_rng, 0)
+			var cu0: Variant = cat_units[_k % cat_units.size()]
+			if is_instance_valid(cu0):
+				cu0.equip(it)
 	# v0.8 防守战背景：优先挂载新版 AI 战场背景（上方小屋+下方三洞口构图，z=-10 全图）；
 	# 挂上后程序绘制的小屋/草点跳过，只保留游戏对齐层（三洞圆/门垫光区）
 	if ResourceLoader.exists("res://assets/sprites/bg_grass.png"):
@@ -248,6 +270,9 @@ func _recompute_bonds() -> void:
 	var old: Array = _bond_active.duplicate()
 	_bond_active = r["active"]
 	_bond_effects = r["effects"]
+	# v0.8 设施 buff：逗猫棒套餐全队攻击（每次重算都混入，防被覆盖）
+	if abs(float(_buffs.get("atk_pct", 0.0))) > 0.0001:
+		_bond_effects["atk_pct"] = _bond_effects.get("atk_pct", 0.0) + float(_buffs["atk_pct"])
 	for cu in cat_units:
 		if is_instance_valid(cu):
 			cu.apply_bonds(_bond_effects)
@@ -290,6 +315,14 @@ func _auto_drive() -> void:
 			# 自动买：依次尝试 3 格中买得起的
 			for i in 3:
 				if shop_slots[i] != "" and _can_afford_slot(i):
+					# v0.8 Q2：满位时自动档跳过新猫（升星卡仍可买）
+					var sid: String = shop_slots[i]
+					var owned_any: bool = false
+					for rj in roster.size():
+						if roster[rj] == sid:
+							owned_any = true
+					if roster.size() >= slots_cap and not owned_any:
+						continue
 					_buy_slot(i)
 			# 有钱就扩容
 			var ec: int = 99999
@@ -451,13 +484,13 @@ func _build_menu() -> void:
 	sub.add_theme_color_override("font_color", Color(0.95, 0.9, 0.75))
 	sub.text = "招募猫咪军团，守住猫咖的 15 个夜晚"
 	menu_layer.add_child(sub)
-	# 三按钮
+	# 三按钮（v0.8 激活图鉴/猫咖）
 	var start_b := _mk_menu_btn(Vector2(490, 330), "开始守夜")
 	start_b.pressed.connect(_start_game)
-	var dex_b := _mk_menu_btn(Vector2(490, 410), "猫咪图鉴 · 敬请期待")
-	dex_b.disabled = true
-	var cafe_b := _mk_menu_btn(Vector2(490, 490), "经营猫咖 · 敬请期待")
-	cafe_b.disabled = true
+	var dex_b := _mk_menu_btn(Vector2(490, 410), "猫咪图鉴")
+	dex_b.pressed.connect(_open_book)
+	var cafe_b := _mk_menu_btn(Vector2(490, 490), "经营猫咖")
+	cafe_b.pressed.connect(_open_cafe)
 	var ver := Label.new()
 	ver.position = Vector2(0, 690)
 	ver.size = Vector2(1280, 20)
@@ -465,7 +498,7 @@ func _build_menu() -> void:
 	ver.add_theme_font_override("font", _font)
 	ver.add_theme_font_size_override("font_size", 13)
 	ver.add_theme_color_override("font_color", Color(0.7, 0.7, 0.7))
-	ver.text = "v0.9 开发中 · 每局 15 波约 20 分钟 · R 键随时重开"
+	ver.text = "v0.8 开发中 · 存款 %d · 已领养 %d 只 · 每局 15 波约 20 分钟" % [_save["money"], _pool.size() - 3]
 	menu_layer.add_child(ver)
 
 func _mk_menu_btn(pos: Vector2, txt: String) -> Button:
@@ -503,6 +536,292 @@ func _start_game() -> void:
 	menu_layer.visible = false
 	state = "intro"
 	intro_timer = 5.0
+
+# ============ v0.8 局外 UI：图鉴页 / 猫咖页 / 换猫面板 ============
+
+func _open_book() -> void:
+	sfx_play("pickup")
+	if book_layer == null:
+		_build_book()
+	book_layer.visible = true
+
+func _build_book() -> void:
+	book_layer = CanvasLayer.new()
+	book_layer.layer = 40
+	add_child(book_layer)
+	var dim := ColorRect.new()
+	dim.position = Vector2.ZERO
+	dim.size = Vector2(1280, 720)
+	dim.color = Color(0.0, 0.0, 0.0, 0.65)
+	book_layer.add_child(dim)
+	var panel := Panel.new()
+	panel.position = Vector2(140, 60)
+	panel.size = Vector2(1000, 600)
+	var psb := StyleBoxFlat.new()
+	psb.bg_color = Color(0.13, 0.11, 0.07, 0.97)
+	psb.border_color = Color(0.85, 0.72, 0.42, 0.9)
+	psb.set_border_width_all(2)
+	psb.set_corner_radius_all(16)
+	panel.add_theme_stylebox_override("panel", psb)
+	book_layer.add_child(panel)
+	var title := Label.new()
+	title.position = Vector2(200, 80)
+	title.size = Vector2(880, 40)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_override("font", _font)
+	title.add_theme_font_size_override("font_size", 30)
+	title.add_theme_color_override("font_color", Color(1.0, 0.88, 0.5))
+	title.text = "猫咪图鉴（%d/15）" % _pool.size()
+	book_layer.add_child(title)
+	var close := _small_btn(Vector2(1040, 72), "关闭", func() -> void: book_layer.visible = false)
+	book_layer.add_child(close)
+	# 5×3 网格
+	var all_ids: Array = CAT_DATA_SCRIPT.CATS.keys()
+	for i in all_ids.size():
+		var id: String = all_ids[i]
+		var col: int = i % 5
+		var row: int = i / 5
+		var gx: float = 200.0 + col * 185.0
+		var gy: float = 140.0 + row * 175.0
+		var conf: Dictionary = CAT_DATA_SCRIPT.CATS[id]
+		var owned: bool = _pool.has(id)
+		var box := Panel.new()
+		box.position = Vector2(gx, gy)
+		box.size = Vector2(160, 160)
+		var bsb := StyleBoxFlat.new()
+		var rc: Color = Color(0.62, 0.62, 0.62, 1.0)
+		if conf["rarity"] == "SR": rc = Color(0.45, 0.62, 1.0, 1.0)
+		if conf["rarity"] == "SSR": rc = Color(1.0, 0.78, 0.25, 1.0)
+		bsb.bg_color = Color(0.09, 0.1, 0.16, 0.95) if owned else Color(0.05, 0.05, 0.08, 0.95)
+		bsb.border_color = rc if owned else Color(0.3, 0.3, 0.34, 1.0)
+		bsb.set_border_width_all(2)
+		bsb.set_corner_radius_all(10)
+		box.add_theme_stylebox_override("panel", bsb)
+		book_layer.add_child(box)
+		var ic := TextureRect.new()
+		ic.position = Vector2(gx + 30, gy + 8)
+		ic.size = Vector2(100, 84)
+		ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var tex_path: String = "res://assets/sprites/cat_" + id + ".png"
+		if owned and ResourceLoader.exists(tex_path):
+			ic.texture = load(tex_path)
+		book_layer.add_child(ic)
+		var nm := Label.new()
+		nm.position = Vector2(gx, gy + 96)
+		nm.size = Vector2(160, 24)
+		nm.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		nm.add_theme_font_override("font", _font)
+		nm.add_theme_font_size_override("font_size", 16)
+		nm.add_theme_color_override("font_color", Color(0.95, 0.92, 0.8))
+		nm.text = conf["name"] if owned else "？？？"
+		book_layer.add_child(nm)
+		var st := Label.new()
+		st.position = Vector2(gx, gy + 124)
+		st.size = Vector2(160, 26)
+		st.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		st.add_theme_font_override("font", _font)
+		st.add_theme_font_size_override("font_size", 13)
+		if owned:
+			st.add_theme_color_override("font_color", Color(0.75, 0.8, 0.95))
+			var star: int = _save["stars"].get(id, 0)
+			st.text = "%s · ★%d" % [CAT_DATA_SCRIPT.RARITY_NAMES[conf["rarity"]], star]
+		else:
+			st.add_theme_color_override("font_color", Color(0.55, 0.55, 0.6))
+			st.text = "猫咖领养解锁"
+		book_layer.add_child(st)
+
+func _open_cafe() -> void:
+	sfx_play("pickup")
+	if cafe_layer == null:
+		_build_cafe()
+	_refresh_cafe_ui()
+	cafe_layer.visible = true
+
+func _build_cafe() -> void:
+	cafe_layer = CanvasLayer.new()
+	cafe_layer.layer = 40
+	add_child(cafe_layer)
+	var dim := ColorRect.new()
+	dim.position = Vector2.ZERO
+	dim.size = Vector2(1280, 720)
+	dim.color = Color(0.0, 0.0, 0.0, 0.65)
+	cafe_layer.add_child(dim)
+	var panel := Panel.new()
+	panel.position = Vector2(90, 40)
+	panel.size = Vector2(1100, 640)
+	var psb := StyleBoxFlat.new()
+	psb.bg_color = Color(0.13, 0.11, 0.07, 0.97)
+	psb.border_color = Color(0.85, 0.72, 0.42, 0.9)
+	psb.set_border_width_all(2)
+	psb.set_corner_radius_all(16)
+	panel.add_theme_stylebox_override("panel", psb)
+	cafe_layer.add_child(panel)
+	cafe_money = Label.new()
+	cafe_money.position = Vector2(130, 58)
+	cafe_money.size = Vector2(500, 32)
+	cafe_money.add_theme_font_override("font", _font)
+	cafe_money.add_theme_font_size_override("font_size", 22)
+	cafe_money.add_theme_color_override("font_color", Color(1.0, 0.85, 0.45))
+	cafe_layer.add_child(cafe_money)
+	var close := _small_btn(Vector2(1070, 56), "关闭", func() -> void: cafe_layer.visible = false)
+	cafe_layer.add_child(close)
+	var lt := Label.new()
+	lt.position = Vector2(130, 100)
+	lt.size = Vector2(400, 26)
+	lt.add_theme_font_override("font", _font)
+	lt.add_theme_font_size_override("font_size", 18)
+	lt.add_theme_color_override("font_color", Color(0.9, 0.85, 0.7))
+	lt.text = "领养新猫（解锁进局内商店卡池）"
+	cafe_layer.add_child(lt)
+	# 12 只可领养猫：两列 6 行
+	var cand: Array = []
+	for id in CAT_DATA_SCRIPT.CATS.keys():
+		if not METADATA_SCRIPT.STARTING_CATS.has(id):
+			cand.append(id)
+	cafe_rows.clear()
+	for i in cand.size():
+		var id: String = cand[i]
+		var col: int = i % 2
+		var row: int = i / 2
+		var ry: float = 136.0 + row * 78.0
+		var rx: float = 130.0 + col * 390.0
+		var conf: Dictionary = CAT_DATA_SCRIPT.CATS[id]
+		var owned: bool = _pool.has(id)
+		var ic := TextureRect.new()
+		ic.position = Vector2(rx, ry)
+		ic.size = Vector2(56, 56)
+		ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var tex_path: String = "res://assets/sprites/cat_" + id + ".png"
+		if ResourceLoader.exists(tex_path):
+			ic.texture = load(tex_path)
+			if not owned:
+				ic.modulate = Color(0.18, 0.18, 0.2)
+		cafe_layer.add_child(ic)
+		var nm := Label.new()
+		nm.position = Vector2(rx + 64, ry + 2)
+		nm.size = Vector2(180, 24)
+		nm.add_theme_font_override("font", _font)
+		nm.add_theme_font_size_override("font_size", 17)
+		nm.add_theme_color_override("font_color", Color(0.95, 0.92, 0.8))
+		nm.text = "%s · %s" % [conf["name"], CAT_DATA_SCRIPT.RARITY_NAMES[conf["rarity"]]]
+		cafe_layer.add_child(nm)
+		var cost: int = METADATA_SCRIPT.ADOPT_COST[conf["rarity"]]
+		var btn := Button.new()
+		btn.position = Vector2(rx + 250, ry + 2)
+		btn.size = Vector2(120, 40)
+		btn.add_theme_font_override("font", _font)
+		btn.add_theme_font_size_override("font_size", 15)
+		btn.text = "%d 鱼干" % cost if not owned else "已领养"
+		btn.disabled = owned
+		var id_cap: String = id
+		btn.pressed.connect(_on_adopt.bind(id_cap))
+		cafe_layer.add_child(btn)
+		cafe_rows.append([id, nm, btn])
+	# 设施区（右侧）
+	var ft := Label.new()
+	ft.position = Vector2(930, 100)
+	ft.size = Vector2(240, 26)
+	ft.add_theme_font_override("font", _font)
+	ft.add_theme_font_size_override("font_size", 18)
+	ft.add_theme_color_override("font_color", Color(0.9, 0.85, 0.7))
+	ft.text = "设施建设"
+	cafe_layer.add_child(ft)
+	cafe_fac_labels.clear()
+	var fidx: int = 0
+	for fid in METADATA_SCRIPT.FACILITIES.keys():
+		var conf2: Dictionary = METADATA_SCRIPT.FACILITIES[fid]
+		var fy: float = 136.0 + fidx * 96.0
+		fidx += 1
+		var lbl := Label.new()
+		lbl.position = Vector2(930, fy)
+		lbl.size = Vector2(240, 52)
+		lbl.add_theme_font_override("font", _font)
+		lbl.add_theme_font_size_override("font_size", 14)
+		lbl.add_theme_color_override("font_color", Color(0.88, 0.86, 0.75))
+		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		cafe_layer.add_child(lbl)
+		var btn2 := Button.new()
+		btn2.position = Vector2(930, fy + 52)
+		btn2.size = Vector2(150, 34)
+		btn2.add_theme_font_override("font", _font)
+		btn2.add_theme_font_size_override("font_size", 14)
+		var fid_cap: String = fid
+		btn2.pressed.connect(_on_upgrade.bind(fid_cap))
+		cafe_layer.add_child(btn2)
+		cafe_fac_labels.append([fid, lbl, btn2])
+
+var cafe_money: Label
+var cafe_rows: Array = []
+var cafe_fac_labels: Array = []
+
+func _refresh_cafe_ui() -> void:
+	cafe_money.text = "存款 %d 鱼干 · 图鉴 %d/15" % [_save["money"], _pool.size()]
+	for row in cafe_rows:
+		var id: String = row[0]
+		var nm: Label = row[1]
+		var btn: Button = row[2]
+		var conf: Dictionary = CAT_DATA_SCRIPT.CATS[id]
+		var cost: int = METADATA_SCRIPT.ADOPT_COST[conf["rarity"]]
+		var owned: bool = _pool.has(id)
+		nm.modulate = Color(1, 1, 1) if owned else Color(0.75, 0.75, 0.75)
+		btn.text = "已领养" if owned else "%d 鱼干" % cost
+		btn.disabled = owned
+	for row in cafe_fac_labels:
+		var fid: String = row[0]
+		var lbl: Label = row[1]
+		var btn: Button = row[2]
+		var conf: Dictionary = METADATA_SCRIPT.FACILITIES[fid]
+		var lv: int = _save["facilities"].get(fid, 0)
+		if lv >= METADATA_SCRIPT.FACILITY_MAX:
+			lbl.text = "%s Lv%d/3\n%s" % [conf["name"], lv, conf["desc"]]
+			btn.text = "已满级"
+			btn.disabled = true
+		else:
+			var c: int = conf["cost"][lv]
+			lbl.text = "%s Lv%d/3 → Lv%d\n%s" % [conf["name"], lv, lv + 1, conf["desc"]]
+			btn.text = "升级 %d" % c
+			btn.disabled = _save["money"] < c
+
+func _on_adopt(cat_id: String) -> void:
+	sfx_play("pickup")
+	var r: Dictionary = METADATA_SCRIPT.try_adopt(_save, cat_id, CAT_DATA_SCRIPT.CATS)
+	if r["ok"]:
+		_pool = METADATA_SCRIPT.pool(_save)
+		METADATA_SCRIPT.save_game(_save)
+		_refresh_cafe_ui()
+		float_text("领养成功！%s 加入图鉴池" % CAT_DATA_SCRIPT.CATS[cat_id]["name"], Vector2(640, 200), Color(1.0, 0.9, 0.4), 20, 1.2, -30.0)
+	else:
+		float_text("领养失败：%s" % r["reason"], Vector2(640, 200), Color(1.0, 0.6, 0.5), 18, 1.0, -30.0)
+
+func _on_upgrade(fid: String) -> void:
+	sfx_play("pickup")
+	var r: Dictionary = METADATA_SCRIPT.try_upgrade(_save, fid)
+	if r["ok"]:
+		METADATA_SCRIPT.save_game(_save)
+		_refresh_cafe_ui()
+		float_text("升级成功！%s Lv%d" % [METADATA_SCRIPT.FACILITIES[fid]["name"], r["lv"]], Vector2(640, 200), Color(1.0, 0.9, 0.4), 20, 1.2, -30.0)
+	else:
+		float_text("升级失败：%s" % r["reason"], Vector2(640, 200), Color(1.0, 0.6, 0.5), 18, 1.0, -30.0)
+
+func _small_btn(pos: Vector2, txt: String, cb: Callable) -> Button:
+	var b := Button.new()
+	b.position = pos
+	b.size = Vector2(110, 40)
+	b.text = txt
+	b.add_theme_font_override("font", _font)
+	b.add_theme_font_size_override("font_size", 16)
+	var bsb := StyleBoxFlat.new()
+	bsb.bg_color = Color(0.32, 0.26, 0.16, 0.92)
+	bsb.border_color = Color(0.85, 0.72, 0.42, 1.0)
+	bsb.set_border_width_all(2)
+	bsb.set_corner_radius_all(10)
+	b.add_theme_stylebox_override("normal", bsb)
+	b.add_theme_stylebox_override("hover", bsb)
+	b.add_theme_stylebox_override("pressed", bsb)
+	b.pressed.connect(cb)
+	return b
 
 func _build_shop() -> void:
 	shop_layer = CanvasLayer.new()
@@ -608,14 +927,14 @@ func _open_shop() -> void:
 
 func _refresh_shop(charge := true) -> void:
 	if charge:
-		var cost: int = SHOP_SCRIPT.refresh_cost(wave)
+		var cost: int = maxi(SHOP_SCRIPT.refresh_cost(wave) - int(_buffs["refresh_discount"]), 1)  # v0.8 招牌折扣
 		if fish < cost:
 			float_text("鱼干不足，刷新要 %d" % cost, Vector2(640, 330), Color(1.0, 0.6, 0.5), 18, 0.8, -40.0)
 			return
 		fish -= cost
 		sfx_play("pickup")
-	# v0.7：图鉴池=全部 15 只猫（领养解锁的图鉴系统 v0.8 猫咖 meta 再做）
-	shop_slots = SHOP_SCRIPT.roll_slots(CAT_DATA_SCRIPT.CATS.keys(), CAT_DATA_SCRIPT.CATS, _shop_rng, _ssr_seen, wave)
+	# v0.8：图鉴池 = 首发三猫 + 已领养（猫咖领养解锁进池）
+	shop_slots = SHOP_SCRIPT.roll_slots(_pool, CAT_DATA_SCRIPT.CATS, _shop_rng, _ssr_seen, wave)
 	for i in 3:
 		var id: String = shop_slots[i]
 		if CAT_DATA_SCRIPT.CATS[id]["rarity"] == "SSR":
@@ -711,7 +1030,8 @@ func _buy_slot(i: int) -> void:
 		shop_slots[i] = ""
 	else:
 		if roster.size() >= slots_cap:
-			float_text("咖位已满，先扩容！", Vector2(640, 330), Color(1.0, 0.6, 0.5), 18, 0.8, -40.0)
+			# Q2 定案：咖位满 → 换猫下场
+			_open_swap(i)
 			return
 		fish -= cost
 		_add_cat_to_roster(id)
@@ -721,6 +1041,125 @@ func _buy_slot(i: int) -> void:
 		shop_slots[i] = ""
 	_recompute_bonds()
 	_shop_update_ui()
+
+# Q2 换猫下场：咖位满时点新猫卡 → 选一只现有猫替换
+func _open_swap(slot_i: int) -> void:
+	_pending_buy_id = shop_slots[slot_i]
+	_pending_buy_slot = slot_i
+	if swap_layer == null:
+		swap_layer = CanvasLayer.new()
+		swap_layer.layer = 45
+		add_child(swap_layer)
+		var dim := ColorRect.new()
+		dim.position = Vector2.ZERO
+		dim.size = Vector2(1280, 720)
+		dim.color = Color(0.0, 0.0, 0.0, 0.6)
+		swap_layer.add_child(dim)
+		var panel := Panel.new()
+		panel.position = Vector2(390, 160)
+		panel.size = Vector2(500, 380)
+		var psb := StyleBoxFlat.new()
+		psb.bg_color = Color(0.13, 0.11, 0.07, 0.97)
+		psb.border_color = Color(0.85, 0.72, 0.42, 0.9)
+		psb.set_border_width_all(2)
+		psb.set_corner_radius_all(16)
+		panel.add_theme_stylebox_override("panel", psb)
+		swap_layer.add_child(panel)
+		swap_title = Label.new()
+		swap_title.position = Vector2(390, 178)
+		swap_title.size = Vector2(500, 30)
+		swap_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		swap_title.add_theme_font_override("font", _font)
+		swap_title.add_theme_font_size_override("font_size", 20)
+		swap_title.add_theme_color_override("font_color", Color(1.0, 0.88, 0.5))
+		swap_layer.add_child(swap_title)
+		var cancel := _small_btn(Vector2(585, 472), "取消", _close_swap)
+		swap_layer.add_child(cancel)
+		swap_btns.clear()
+		for j in 8:
+			var b := Button.new()
+			b.position = Vector2(440, 224 + j * 30)
+			b.size = Vector2(400, 26)
+			b.add_theme_font_override("font", _font)
+			b.add_theme_font_size_override("font_size", 15)
+			b.visible = false
+			var j_cap: int = j
+			b.pressed.connect(_do_swap.bind(j_cap))
+			swap_layer.add_child(b)
+			swap_btns.append(b)
+	_refresh_swap_ui()
+	swap_layer.visible = true
+
+var _pending_buy_id: String = ""
+var _pending_buy_slot: int = -1
+var swap_title: Label
+var swap_btns: Array = []
+
+func _refresh_swap_ui() -> void:
+	swap_title.text = "咖位已满！%s 想入队，替换谁下场？" % CAT_DATA_SCRIPT.CATS[_pending_buy_id]["name"]
+	for j in swap_btns.size():
+		var b: Button = swap_btns[j]
+		if j < roster.size():
+			b.visible = true
+			var cu: Variant = cat_units[j]
+			var conf: Dictionary = CAT_DATA_SCRIPT.CATS[roster[j]]
+			b.text = "%s · ★%d（%s）" % [conf["name"], cu.star if is_instance_valid(cu) else 0, CAT_DATA_SCRIPT.ROLE_NAMES[conf["role"]]]
+		else:
+			b.visible = false
+
+func _do_swap(j: int) -> void:
+	if j < 0 or j >= roster.size():
+		return
+	var out_id: String = roster[j]
+	var cu: Variant = cat_units[j]
+	var conf_new: Dictionary = CAT_DATA_SCRIPT.CATS[_pending_buy_id]
+	var cost: int = SHOP_SCRIPT.cat_cost(conf_new["rarity"])
+	if fish < cost:
+		_close_swap()
+		return
+	fish -= cost
+	var home: Vector2 = cu.home if is_instance_valid(cu) else DEFAULT_SPOTS[j]
+	# 下场旧猫
+	if is_instance_valid(cu):
+		var nl: Variant = cu.get_meta("name_lbl")
+		if nl != null and is_instance_valid(nl):
+			nl.queue_free()
+		cu.queue_free()
+	roster.remove_at(j)
+	cat_units.remove_at(j)
+	# 新猫在空缺位加入
+	_add_cat_to_roster_at(_pending_buy_id, j, home)
+	shop_slots[_pending_buy_slot] = ""
+	_recompute_bonds()
+	_shop_update_ui()
+	float_text("%s 下场，%s 入队！" % [CAT_DATA_SCRIPT.CATS[out_id]["name"], conf_new["name"]], Vector2(640, 330), Color(1.0, 0.9, 0.4), 20, 1.0, -40.0)
+	sfx_play("pickup")
+	_close_swap()
+
+func _close_swap() -> void:
+	if swap_layer != null:
+		swap_layer.visible = false
+	_pending_buy_id = ""
+	_pending_buy_slot = -1
+
+func _add_cat_to_roster_at(id: String, idx: int, home: Vector2) -> void:
+	var cu: Variant = CAT_UNIT_SCRIPT.new()
+	world.add_child(cu)
+	cu.setup(self, id, home)
+	roster.insert(idx, id)
+	cat_units.insert(idx, cu)
+	var nl := Label.new()
+	nl.position = cu.global_position + Vector2(-90, -72)
+	nl.size = Vector2(180, 26)
+	nl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	nl.add_theme_font_override("font", _font)
+	nl.add_theme_font_size_override("font_size", 20)
+	nl.add_theme_color_override("font_color", Color(1.0, 0.95, 0.7))
+	nl.add_theme_color_override("font_outline_color", Color(0.05, 0.05, 0.1, 0.9))
+	nl.add_theme_constant_override("outline_size", 3)
+	nl.text = "%s · %s" % [CAT_DATA_SCRIPT.CATS[id]["name"], CAT_DATA_SCRIPT.ROLE_NAMES[CAT_DATA_SCRIPT.CATS[id]["role"]]]
+	hud_layer.add_child(nl)
+	cu.set_meta("name_lbl", nl)
 
 func _expand_slots() -> void:
 	var ec: int = 99999
@@ -847,9 +1286,10 @@ func on_enemy_killed(e: Variant) -> void:
 	if game_over:
 		return
 	kills += 1  # v0.9 结算统计
-	fish += e.fish
+	var fgain: int = int(round(e.fish * (1.0 + float(_buffs["fish_pct"]))))  # v0.8 鱼池加成
+	fish += fgain
 	fx_burst(e.global_position, Color(0.85, 0.3, 0.25), 8)
-	float_text("+%d" % e.fish, e.global_position + Vector2(0, -16), Color(1.0, 0.85, 0.45), 16, 0.6, -40.0)
+	float_text("+%d" % fgain, e.global_position + Vector2(0, -16), Color(1.0, 0.85, 0.45), 16, 0.6, -40.0)
 	sfx_play("kill")
 	# v0.7 装备掉落：Boss 必掉（紫 25%）、普通鼠 0.5% 白
 	var item: Dictionary = {}
@@ -994,15 +1434,30 @@ func _end_game(win: bool) -> void:
 	result_lbl.visible = true
 	result_sub.visible = true
 	result_btn.visible = true
+	# v0.8 局外结算：入账 + 客人（胜或负都结算）
+	var income: int = METADATA_SCRIPT.convert_fish(fish)
+	_save["money"] += income
+	_save["games_played"] += 1
+	_guest = METADATA_SCRIPT.roll_guest(_save)
+	var guest_txt: String = ""
+	if not _guest.is_empty():
+		var ck: Dictionary = METADATA_SCRIPT.check_guest(_save, _guest["id"], _save["adopted"])
+		METADATA_SCRIPT.set_guest_cd(_save, _guest["id"])
+		if ck["met"]:
+			_save["money"] += ck["reward"]
+			guest_txt = "\n客人「%s」来了：%s → 满意！存款 +%d" % [ck["name"], ck["desc"], ck["reward"]]
+		else:
+			guest_txt = "\n客人「%s」来了：%s → 没见到想看的猫，下次再来" % [ck["name"], ck["desc"]]
+	METADATA_SCRIPT.save_game(_save)
 	if win:
 		result_lbl.text = "守到天亮！"
 		result_lbl.add_theme_color_override("font_color", Color(1.0, 0.9, 0.6))
-		result_sub.text = "猫咪们保住了猫咖！\n波次 %d/15 · 击杀 %d 只 · 赚 %d 鱼干\n（按 R 或点按钮再守一夜）" % [wave, kills, fish]
+		result_sub.text = "猫咪们保住了猫咖！\n波次 %d/15 · 击杀 %d 只 · 赚 %d 鱼干\n结算入账 +%d（存款 %d）%s\n（按 R 或点按钮再守一夜）" % [wave, kills, fish, income, _save["money"], guest_txt]
 		sfx_play("victory")
 	else:
 		result_lbl.text = "猫咖失守……"
 		result_lbl.add_theme_color_override("font_color", Color(1.0, 0.45, 0.4))
-		result_sub.text = "老鼠冲进了猫咖……\n守到第 %d 波 · 击杀 %d 只 · 赚 %d 鱼干\n（按 R 或点按钮重新来过）" % [wave, kills, fish]
+		result_sub.text = "老鼠冲进了猫咖……\n守到第 %d 波 · 击杀 %d 只 · 赚 %d 鱼干\n结算入账 +%d（存款 %d）%s\n（按 R 或点按钮重新来过）" % [wave, kills, fish, income, _save["money"], guest_txt]
 		sfx_play("gameover")
 
 func _unhandled_input(event: InputEvent) -> void:
