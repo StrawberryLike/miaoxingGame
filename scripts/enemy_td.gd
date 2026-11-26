@@ -22,6 +22,7 @@ var base_speed: float = 60.0
 var fish: int = 3
 var slow_power: float = 0.0        # 0~1
 var slow_until: float = 0.0        # msec 时间戳
+var stun_until: float = 0.0        # msec 时间戳（眩晕/定身期间不移动）
 var _dead: bool = false
 
 func setup(p_main: Variant, p_kind: int, p_wave: int) -> void:
@@ -62,6 +63,16 @@ func apply_slow(power: float, duration: float) -> void:
 	var now_ms: float = float(Time.get_ticks_msec())
 	slow_until = maxf(slow_until, now_ms + duration * 1000.0)
 
+# 眩晕/定身（技能用）：期间完全停止移动
+func stun(duration: float) -> void:
+	var now_ms: float = float(Time.get_ticks_msec())
+	stun_until = maxf(stun_until, now_ms + duration * 1000.0)
+
+# 沿路径击退：progress 倒退 dist 像素（不倒退出洞口）
+func knockback(dist: float) -> void:
+	progress = maxf(0.0, progress - dist)
+	global_position = _pos_at(progress)
+
 func take_hit(damage: float) -> void:
 	if _dead:
 		return
@@ -81,6 +92,9 @@ func _process(delta: float) -> void:
 	if _dead:
 		return
 	var now_ms: float = float(Time.get_ticks_msec())
+	if now_ms < stun_until:
+		queue_redraw()
+		return  # 定身：不移动
 	if now_ms > slow_until:
 		slow_power = 0.0
 	var speed: float = base_speed * (1.0 - slow_power)
@@ -107,6 +121,11 @@ func _draw() -> void:
 	# 眼睛
 	draw_circle(Vector2(r * 0.32, -r * 0.15), r * 0.16, Color(0.9, 0.15, 0.12))
 	draw_circle(Vector2(-r * 0.32, -r * 0.15), r * 0.16, Color(0.9, 0.15, 0.12))
+	# 定身标记：头顶问号
+	var now_ms: float = float(Time.get_ticks_msec())
+	if now_ms < stun_until:
+		draw_circle(Vector2(0, -r - 14.0), r * 0.5, Color(0.95, 0.9, 0.3, 0.85))
+		draw_string(ThemeDB.fallback_font, Vector2(-4.0, -r - 8.0), "?", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.15, 0.12, 0.05))
 	# 血条
 	if hp < max_hp - 0.5:
 		var w: float = r * 2.0

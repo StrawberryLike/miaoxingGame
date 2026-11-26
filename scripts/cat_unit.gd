@@ -32,6 +32,9 @@ var _skill_timer: float = 0.0
 var _flash: float = 0.0
 var _dot_timer: float = 0.0
 var facing: Vector2 = Vector2(1, 0)
+# 技能 buff：{kind: {until: msec, value: float}}，kind ∈ atk_spd_mult（攻速乘数）/crit_add（暴击率加成）
+var buffs: Dictionary = {}
+var crit_base: float = 0.0   # 羁绊暴击（multi2 +10%）
 
 func setup(p_main: Variant, p_id: String, spot: Vector2) -> void:
 	main = p_main
@@ -63,6 +66,42 @@ func apply_bonds(effects: Dictionary) -> void:
 	atk_interval = _base_interval / (1.0 + atk_spd_pct)
 	skill_cd = _base_cd * (1.0 + cd_pct)
 	slow_on_hit = effects.get("slow_on_hit", false)
+	crit_base = effects.get("crit_pct", 0.0)
+
+# ── v0.7 技能 buff 系统 ──
+# kind: "atk_spd"（攻速乘数）/ "crit"（暴击率加成）
+func add_buff(kind: String, value: float, duration: float) -> void:
+	buffs[kind] = {"until": float(Time.get_ticks_msec()) + duration * 1000.0, "value": value}
+
+func _buff_value(kind: String) -> float:
+	var now_ms: float = float(Time.get_ticks_msec())
+	var b: Dictionary = buffs.get(kind, {})
+	if b.is_empty() or now_ms > b["until"]:
+		return 1.0 if kind == "atk_spd" else 0.0
+	return b["value"]
+
+func _buff_spd_mult() -> float:
+	return _buff_value("atk_spd")
+
+func _buff_crit() -> float:
+	return _buff_value("crit")
+
+func _do_attack(dmg_mult: float = 1.0) -> void:
+	# 单次攻击（供技能直接调用）：带暴击判定
+	var t: Variant = _find_target()
+	if not is_instance_valid(t):
+		return
+	facing = (t.global_position - global_position).normalized()
+	var crit_roll: float = crit_base + _buff_crit()
+	var is_crit: bool = randf() < crit_roll
+	var dealt: float = dmg * dmg_mult * (2.0 if is_crit else 1.0)
+	var p: Variant = preload("res://scripts/projectile.gd").new()
+	p.global_position = global_position + facing * 24.0
+	main.bullet_layer.add_child(p)
+	p.setup(main, t, dealt, 480.0)
+	if is_crit:
+		main.float_text("暴击!", t.global_position, Color(1.0, 0.85, 0.2), 14)
+	main.sfx_play("shoot")
 
 func attack_mode() -> String:
 	return ATTACK_MODE.get(cat_id, "single")
@@ -94,15 +133,16 @@ func _find_target() -> Variant:
 func cast_skill() -> void:
 	if not is_instance_valid(main):
 		return
-	match conf.get("skill", ""):
-		"taishan":
+	var sk: String = conf.get("skill", "")
+	match sk:
+		"taishan":  # 泰山压顶：全场 dmg×2
 			for e in main.enemies:
 				if is_instance_valid(e) and e.has_method("take_hit"):
 					e.take_hit(dmg * 2.0)
 					main.fx_burst(e.global_position, Color(0.95, 0.8, 0.35), 8)
 			main.shake(0.5)
 			main.float_text("泰山压顶！", global_position + Vector2(0, -60), Color(1.0, 0.85, 0.4))
-		"yekong":
+		"yekong":  # 夜之恐惧：全场减速 60% 3s + 圈内 dmg×3
 			for e in main.enemies:
 				if is_instance_valid(e) and e.has_method("apply_slow"):
 					e.apply_slow(0.6, 3.0)
@@ -110,12 +150,98 @@ func cast_skill() -> void:
 					e.take_hit(dmg * 3.0)
 			_flash = 0.5
 			main.float_text("夜之恐惧！", global_position + Vector2(0, -60), Color(0.6, 0.5, 0.95))
-		"wenrou":
+		"wenrou":  # 温柔之光：回 1 心
 			main.heal_heart()
 			_flash = 0.5
+		"lianhuan":  # 虎子·连环爪：进度最大 3 只各 1.8×dmg
+			var tops: Array = _top_targets(3)
+			for e in tops:
+				if is_instance_valid(e):
+					e.take_hit(dmg * 1.8)
+					main.fx_burst(e.global_position, Color(1.0, 0.7, 0.3), 6)
+			if tops.size() > 0:
+				main.float_text("连环爪×3！", global_position + Vector2(0, -60), Color(1.0, 0.6, 0.3))
+		"chongzhuang":  # 奶盖·奶牛冲撞：击退 120px + 眩晕 1s + 1.5×dmg
+			var t1: Variant = _find_target()
+			if is_instance_valid(t1):
+				t1.take_hit(dmg * 1.5)
+				if t1.has_method("knockback"):
+					t1.knockback(120.0)
+				if t1.has_method("stun"):
+					t1.stun(1.0)
+				main.fx_burst(t1.global_position, Color(0.95, 0.95, 0.99), 10)
+				main.float_text("奶牛冲撞！", global_position + Vector2(0, -60), Color(0.9, 0.9, 1.0))
+		"xingyun":  # 花卷·幸运爪：自己暴击 +40% 10s
+			add_buff("crit", 0.4, 10.0)
+			_flash = 0.5
+			main.float_text("幸运爪！暴击+40%", global_position + Vector2(0, -60), Color(1.0, 0.9, 0.5))
+		"jifeng":  # 芝麻·疾风扑击：自己攻速 ×1.6 8s
+			add_buff("atk_spd", 1.6, 8.0)
+			_flash = 0.5
+			main.float_text("疾风扑击！", global_position + Vector2(0, -60), Color(0.6, 0.9, 1.0))
+		"tiebi":  # 灰灰·铁壁肉垫：猫咖护盾 8s（挡 1 只漏鼠）
+			if main.has_method("set_cafe_shield"):
+				main.set_cafe_shield(8.0, 1)
+			main.float_text("铁壁肉垫！护盾展开", global_position + Vector2(0, -60), Color(0.7, 0.8, 0.95))
+		"luoben":  # 无毛·裸奔加速：全队攻速 ×1.4 8s
+			for cu in main.cat_units:
+				if is_instance_valid(cu) and cu != self:
+					cu.add_buff("atk_spd", 1.4, 8.0)
+			add_buff("atk_spd", 1.4, 8.0)
+			main.float_text("裸奔加速！全队攻速+40%", global_position + Vector2(0, -60), Color(1.0, 0.7, 0.7))
+		"xueqiugun":  # 雪球·雪球滚：全场 dmg×1.2 + 击退 80px
+			for e in main.enemies:
+				if is_instance_valid(e) and e.has_method("take_hit"):
+					e.take_hit(dmg * 1.2)
+					if e.has_method("knockback"):
+						e.knockback(80.0)
+			main.shake(0.35)
+			main.float_text("雪球滚！", global_position + Vector2(0, -60), Color(0.85, 0.95, 1.0))
+		"sajiao":  # 圆圆·撒娇打滚：半径 200 内敌人定身 5s
+			var n: int = 0
+			for e in main.enemies:
+				if is_instance_valid(e) and e.has_method("stun"):
+					if global_position.distance_to(e.global_position) <= 200.0:
+						e.stun(5.0)
+						n += 1
+			if n > 0:
+				main.float_text("撒娇打滚！%d 只老鼠看呆了" % n, global_position + Vector2(0, -60), Color(1.0, 0.75, 0.85))
+		"shanxian":  # 咖啡·闪现突袭：进度最大 3 只各 2.5×dmg
+			var tops2: Array = _top_targets(3)
+			for e in tops2:
+				if is_instance_valid(e):
+					e.take_hit(dmg * 2.5)
+					main.fx_burst(e.global_position, Color(0.6, 0.4, 0.2), 5)
+			if tops2.size() > 0:
+				main.float_text("闪现突袭！", global_position + Vector2(0, -60), Color(0.8, 0.6, 0.4))
+		"feipan":  # 小短腿·贴地飞盘：全场穿透 dmg×0.9
+			for e in main.enemies:
+				if is_instance_valid(e) and e.has_method("take_hit"):
+					e.take_hit(dmg * 0.9)
+			main.shake(0.25)
+			main.float_text("贴地飞盘！", global_position + Vector2(0, -60), Color(0.9, 0.8, 0.5))
+		"shihou":  # 狮子王·狮吼：全场眩晕 1.5s
+			for e in main.enemies:
+				if is_instance_valid(e) and e.has_method("stun"):
+					e.stun(1.5)
+			main.shake(0.6)
+			main.float_text("狮吼！！", global_position + Vector2(0, -60), Color(1.0, 0.6, 0.2), 26)
+		"xueshi_mane":  # 雪狮·雪狮之鬃：猫咖护盾 10s（挡 2 只漏鼠）
+			if main.has_method("set_cafe_shield"):
+				main.set_cafe_shield(10.0, 2)
+			_flash = 0.5
+			main.float_text("雪狮之鬃！护盾展开", global_position + Vector2(0, -60), Color(0.75, 0.9, 1.0))
 		_:
-			pass  # v0.7 新技能接入点
+			pass
 	main.sfx_play("levelup")
+
+func _top_targets(n: int) -> Array:
+	var lst: Array = []
+	for e in main.enemies:
+		if is_instance_valid(e) and e.has_method("take_hit"):
+			lst.append(e)
+	lst.sort_custom(func(a, b): return a.progress > b.progress)
+	return lst.slice(0, n)
 
 func _process(delta: float) -> void:
 	if not is_instance_valid(main):
@@ -128,13 +254,8 @@ func _process(delta: float) -> void:
 			if _cd_timer <= 0.0:
 				var t: Variant = _find_target()
 				if is_instance_valid(t):
-					_cd_timer = atk_interval
-					facing = (t.global_position - global_position).normalized()
-					var p: Variant = preload("res://scripts/projectile.gd").new()
-					p.global_position = global_position + facing * 24.0
-					main.bullet_layer.add_child(p)
-					p.setup(main, t, dmg, 480.0)
-					main.sfx_play("shoot")
+					_cd_timer = atk_interval / _buff_spd_mult()
+					_do_attack()
 		"aoe":
 			if _cd_timer <= 0.0:
 				var t: Variant = _find_target()

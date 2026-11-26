@@ -45,13 +45,13 @@ func _init() -> void:
 		fails += 1
 		print("[FAIL] 升星 star=%d dmg=%s expect=%s" % [cu.star, cu.dmg, expect])
 
-	# 4. 技能分配：首发三猫有技能、其余为空
+	# 4. 技能分配：v0.7 起 15 只全带技能
 	var skilled := 0
 	for id: String in cats:
 		if String(cats[id]["skill"]) != "":
 			skilled += 1
-	if skilled == 3:
-		print("[OK] 首发三猫带技能，其余 12 只 v0.7 再配")
+	if skilled == 15:
+		print("[OK] 15 只猫全部带技能（v0.7 数据层）")
 	else:
 		fails += 1
 		print("[FAIL] 带技能猫数=%d" % skilled)

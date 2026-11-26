@@ -201,7 +201,7 @@ func _auto_drive() -> void:
 			_start_next_wave()  # 被动档：只开波，不买猫不放技能（挂机难度基线）
 		return
 	if _auto_mode == "skills" or _auto_mode == "full":
-		for i in mini(3, roster.size()):
+		for i in roster.size():
 			var cu: Variant = cat_units[i]
 			if is_instance_valid(cu) and cu._skill_timer <= 0.0:
 				_on_skill(i)
@@ -251,7 +251,7 @@ func _build_hud() -> void:
 	intro_lbl.size = Vector2(500, 200)
 	intro_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	intro_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	intro_lbl.text = "老鼠夜袭猫咖！\n\n波间商店抽猫 · 凑羁绊 · 升星\n\n按 1 / 2 / 3 放大招"
+	intro_lbl.text = "老鼠夜袭猫咖！\n\n波间商店抽猫 · 凑羁绊 · 升星\n\n按 1-8 放大招（对应招募顺序）"
 	result_lbl = _mk_label(Vector2(440, 300), "", 44, Color(1, 1, 1))
 	result_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	result_lbl.visible = false
@@ -339,7 +339,8 @@ func _refresh_shop(charge := true) -> void:
 			return
 		fish -= cost
 		sfx_play("pickup")
-	shop_slots = SHOP_SCRIPT.roll_slots(["daju", "yetong", "yunduo"], CAT_DATA_SCRIPT.CATS, _shop_rng, _ssr_seen, wave)
+	# v0.7：图鉴池=全部 15 只猫（领养解锁的图鉴系统 v0.8 猫咖 meta 再做）
+	shop_slots = SHOP_SCRIPT.roll_slots(CAT_DATA_SCRIPT.CATS.keys(), CAT_DATA_SCRIPT.CATS, _shop_rng, _ssr_seen, wave)
 	for i in 3:
 		var id: String = shop_slots[i]
 		if CAT_DATA_SCRIPT.CATS[id]["rarity"] == "SSR":
@@ -512,10 +513,25 @@ func on_enemy_killed(e: Variant) -> void:
 	sfx_play("kill")
 	_check_clear()
 
+# 猫咖护盾（技能用）：shield_until 前漏鼠不扣心，最多挡 shield_charges 只
+var shield_until: float = 0.0
+var shield_charges: int = 0
+
+func set_cafe_shield(duration: float, charges: int) -> void:
+	shield_until = maxf(shield_until, float(Time.get_ticks_msec()) + duration * 1000.0)
+	shield_charges = maxi(shield_charges, charges)
+
 func on_enemy_reached(e: Variant) -> void:
 	if game_over:
 		return
 	enemies.erase(e)
+	var now_ms: float = float(Time.get_ticks_msec())
+	if now_ms < shield_until and shield_charges > 0:
+		shield_charges -= 1
+		fx_burst(e.global_position, Color(0.55, 0.75, 1.0), 14)
+		float_text("护盾挡下！", e.global_position + Vector2(0, -20), Color(0.6, 0.8, 1.0), 20, 0.8, -45.0)
+		sfx_play("pickup")
+		return
 	hearts -= 1
 	fx_burst(e.global_position, Color(1.0, 0.35, 0.3), 12)
 	float_text("-1 心", e.global_position + Vector2(0, -20), Color(1.0, 0.5, 0.45), 20, 0.8, -45.0)
@@ -612,10 +628,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_tree().reload_current_scene()
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
-		match event.keycode:
-			KEY_1: _on_skill(0)
-			KEY_2: _on_skill(1)
-			KEY_3: _on_skill(2)
+		var key_list := [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8]
+		for i in key_list.size():
+			if event.keycode == key_list[i]:
+				_on_skill(i)
+				break
 
 # ---------- 主循环 ----------
 
@@ -687,8 +704,12 @@ func _refresh_hud() -> void:
 	roster_lbl.text = "阵容(%d/%d)：%s" % [roster.size(), slots_cap, " ".join(parts)]
 	# 羁绊栏
 	bond_lbl.text = "羁绊：%s" % (_bond_text() if not _bond_active.is_empty() else "暂无")
-	# 技能提示
-	skill_lbl.text = "技能键(1/2/3)：大橘泰山压顶 · 夜瞳夜之恐惧 · 云朵温柔之光    R 重开"
+	# 技能提示（动态按招募顺序）
+	var sk_parts: Array = []
+	for i in roster.size():
+		var sk_conf: Dictionary = CAT_DATA_SCRIPT.CATS[roster[i]]
+		sk_parts.append("%d:%s%s" % [i + 1, sk_conf["name"], CAT_DATA_SCRIPT.SKILL_NAMES.get(sk_conf["skill"], "")])
+	skill_lbl.text = "技能键  %s    R 重开" % "  ".join(sk_parts)
 	intro_lbl.visible = state == "intro"
 
 func _draw() -> void:
