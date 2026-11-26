@@ -123,6 +123,8 @@ var skill_key_labels: Array = []
 var intro_lbl: Label
 var result_lbl: Label
 var result_sub: Label
+var result_btn: Button
+var kills: int = 0  # v0.9 本局击杀（结算统计）
 
 func _ready() -> void:
 	randomize()
@@ -134,6 +136,14 @@ func _ready() -> void:
 		InputMap.action_add_event("restart", ev)
 	_font = SystemFont.new()
 	_font.font_names = PackedStringArray(["Microsoft YaHei", "SimHei", "Noto Sans CJK SC", "Arial"])
+	# v0.9 lo-fi BGM（程序合成 32s 循环，菜单+战斗共用一首）
+	if ResourceLoader.exists("res://assets/music/night_bgm.wav"):
+		_bgm = AudioStreamPlayer.new()
+		_bgm.stream = load("res://assets/music/night_bgm.wav")
+		_bgm.stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		_bgm.volume_db = -8.0
+		add_child(_bgm)
+		_bgm.play()
 	world = Node2D.new()
 	world.name = "world"
 	add_child(world)
@@ -359,6 +369,23 @@ func _build_hud() -> void:
 	result_sub = _mk_label(Vector2(440, 380), "", 20, Color(1, 0.95, 0.8))
 	result_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	result_sub.visible = false
+	result_btn = Button.new()  # v0.9 结算按钮
+	result_btn.position = Vector2(540, 470)
+	result_btn.size = Vector2(200, 50)
+	result_btn.add_theme_font_override("font", _font)
+	result_btn.add_theme_font_size_override("font_size", 20)
+	var rbsb := StyleBoxFlat.new()
+	rbsb.bg_color = Color(0.32, 0.26, 0.16, 0.95)
+	rbsb.border_color = Color(0.85, 0.72, 0.42, 1.0)
+	rbsb.set_border_width_all(2)
+	rbsb.set_corner_radius_all(12)
+	result_btn.add_theme_stylebox_override("normal", rbsb)
+	result_btn.add_theme_stylebox_override("hover", rbsb)
+	result_btn.add_theme_stylebox_override("pressed", rbsb)
+	result_btn.text = "再守一夜"
+	result_btn.visible = false
+	result_btn.pressed.connect(func() -> void: get_tree().reload_current_scene())
+	hud_layer.add_child(result_btn)
 
 func _mk_label(pos: Vector2, txt: String, sz: int, col: Color) -> Label:
 	var l := Label.new()
@@ -376,6 +403,7 @@ func _mk_label(pos: Vector2, txt: String, sz: int, col: Color) -> Label:
 # 主菜单（v0.9）
 var menu_layer: CanvasLayer
 var menu_bg: TextureRect
+var _bgm: AudioStreamPlayer
 
 func _build_menu() -> void:
 	menu_layer = CanvasLayer.new()
@@ -817,6 +845,7 @@ func on_enemy_killed(e: Variant) -> void:
 	enemies.erase(e)
 	if game_over:
 		return
+	kills += 1  # v0.9 结算统计
 	fish += e.fish
 	fx_burst(e.global_position, Color(0.85, 0.3, 0.25), 8)
 	float_text("+%d" % e.fish, e.global_position + Vector2(0, -16), Color(1.0, 0.85, 0.45), 16, 0.6, -40.0)
@@ -963,15 +992,16 @@ func _end_game(win: bool) -> void:
 			f.close()
 	result_lbl.visible = true
 	result_sub.visible = true
+	result_btn.visible = true
 	if win:
 		result_lbl.text = "守到天亮！"
 		result_lbl.add_theme_color_override("font_color", Color(1.0, 0.9, 0.6))
-		result_sub.text = "猫咪们保住了猫咖！共赚 %d 鱼干\n按 R 再守一夜" % fish
+		result_sub.text = "猫咪们保住了猫咖！\n波次 %d/15 · 击杀 %d 只 · 赚 %d 鱼干\n（按 R 或点按钮再守一夜）" % [wave, kills, fish]
 		sfx_play("victory")
 	else:
 		result_lbl.text = "猫咖失守……"
 		result_lbl.add_theme_color_override("font_color", Color(1.0, 0.45, 0.4))
-		result_sub.text = "老鼠冲进了猫咖……\n按 R 重新来过"
+		result_sub.text = "老鼠冲进了猫咖……\n守到第 %d 波 · 击杀 %d 只 · 赚 %d 鱼干\n（按 R 或点按钮重新来过）" % [wave, kills, fish]
 		sfx_play("gameover")
 
 func _unhandled_input(event: InputEvent) -> void:
