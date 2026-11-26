@@ -44,6 +44,7 @@ const SHOP_SCRIPT := preload("res://scripts/shop_logic.gd")
 const BOND_SCRIPT := preload("res://scripts/bond.gd")
 const ITEM_SCRIPT := preload("res://scripts/item_data.gd")
 const METADATA_SCRIPT := preload("res://scripts/meta_data.gd")  # v0.8 局外猫咖 meta
+const TECH_SCRIPT := preload("res://scripts/tech_data.gd")  # v1.1 猫铃铛科技树
 var _item_rng := RandomNumberGenerator.new()
 var _dawn_now: float = 0.0   # Boss 死后天色瞬间黎明（>0 时 _draw 用全亮）
 var _spam_spawn: bool = false  # SPAM 测试后门：出兵加速
@@ -112,6 +113,17 @@ var start_btn: Button
 var shop_title: Label
 var _ssr_seen: bool = false
 var _shop_rng := RandomNumberGenerator.new()
+
+# v1.1 经济深化：猫铃铛 + 科技树（每局重置）
+var bells: int = 0
+var _tech_levels: Dictionary = {}
+var _tech_effects: Dictionary = {}
+var bell_lbl: Label
+var tech_btn: Button
+var tech_layer: CanvasLayer
+var tech_row_names: Array[Label] = []
+var tech_row_desc: Array[Label] = []
+var tech_row_btns: Array[Button] = []
 
 # 羁绊
 var _bond_effects: Dictionary = {}
@@ -242,6 +254,8 @@ func _ready() -> void:
 		_open_book()
 	elif shot_ui == "cafe":
 		_open_cafe()
+	elif shot_ui == "tech":
+		_open_tech()
 	# WARP_WAVE 测试后门：直接跳到第 N 波（跳过 intro 与前置波次，配 SHOT_AT 短时截图用）
 	var warp_w: int = OS.get_environment("WARP_WAVE").to_int()
 	_spam_spawn = OS.get_environment("SPAM") != ""
@@ -279,6 +293,12 @@ func _recompute_bonds() -> void:
 	# v0.8 设施 buff：逗猫棒套餐全队攻击（每次重算都混入，防被覆盖）
 	if abs(float(_buffs.get("atk_pct", 0.0))) > 0.0001:
 		_bond_effects["atk_pct"] = _bond_effects.get("atk_pct", 0.0) + float(_buffs["atk_pct"])
+	# v1.1 科技全局效果：猫抓板攻速 + 夜视（第 1-5 波攻击）
+	if float(_tech_effects.get("atk_spd_pct", 0.0)) > 0.0001:
+		_bond_effects["atk_spd_pct"] = _bond_effects.get("atk_spd_pct", 0.0) + float(_tech_effects["atk_spd_pct"])
+	if wave >= 1 and wave <= 5:
+		if float(_tech_effects.get("night_atk_pct", 0.0)) > 0.0001:
+			_bond_effects["atk_pct"] = _bond_effects.get("atk_pct", 0.0) + float(_tech_effects["night_atk_pct"])
 	for cu in cat_units:
 		if is_instance_valid(cu):
 			cu.apply_bonds(_bond_effects)
@@ -318,6 +338,8 @@ func _auto_drive() -> void:
 			_start_next_wave()  # skills 档：只放技能不买猫，商店期自动开波
 	if _auto_mode == "full":
 		if state == "shop":
+			if shop_slots.size() < 3:
+				return  # 防御：商店未 roll 时跳过（避免越界刷屏）
 			# 自动买：依次尝试 3 格中买得起的
 			for i in 3:
 				if shop_slots[i] != "" and _can_afford_slot(i):
@@ -336,6 +358,12 @@ func _auto_drive() -> void:
 				ec = SHOP_SCRIPT.SLOT_COST[slots_cap - 3]
 			if slots_cap < 8 and fish >= ec:
 				_expand_slots()
+			# v1.1 full 档自动研究科技（按 TECH_ORDER 顺序）
+			for tid in TECH_SCRIPT.TECH_ORDER:
+				var tl: int = int(_tech_levels.get(tid, 0))
+				var tmax: int = int(TECH_SCRIPT.TECHS[tid]["max_level"])
+				if tl < tmax and bells >= TECH_SCRIPT.cost(tid, tl + 1):
+					_on_tech_press(tid)
 			_start_next_wave()
 
 func _can_afford_slot(i: int) -> bool:
@@ -352,6 +380,7 @@ func _build_hud() -> void:
 	wave_lbl = _mk_label(Vector2(20, 12), "第 1/15 波", 20, Color(1, 1, 0.92))
 	fish_lbl = _mk_label(Vector2(200, 12), "鱼干 0", 20, Color(1.0, 0.88, 0.5))
 	heart_lbl = _mk_label(Vector2(420, 12), "心 10", 20, Color(1.0, 0.55, 0.55))
+	bell_lbl = _mk_label(Vector2(560, 12), "铃铛 0", 18, Color(1.0, 0.8, 0.3))  # v1.1
 	state_lbl = _mk_label(Vector2(540, 46), "", 26, Color(1, 1, 1))
 	state_lbl.size = Vector2(400, 70)
 	state_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -542,6 +571,11 @@ func _start_game() -> void:
 	menu_layer.visible = false
 	state = "intro"
 	intro_timer = 5.0
+	# v1.1 每局重置：铃铛与科技
+	bells = 0
+	_tech_levels = {}
+	_tech_effects = {}
+	_hud_bell()
 
 # ============ v0.8 局外 UI：图鉴页 / 猫咖页 / 换猫面板 ============
 
@@ -835,7 +869,7 @@ func _build_shop() -> void:
 	add_child(shop_layer)
 	var panel := Panel.new()
 	panel.position = Vector2(290, 140)
-	panel.size = Vector2(700, 420)
+	panel.size = Vector2(700, 480)  # v1.1 加高一行放科技按钮
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.07, 0.08, 0.13, 0.82)
 	sb.border_color = Color(0.75, 0.65, 0.4, 0.9)
@@ -894,6 +928,9 @@ func _build_shop() -> void:
 	expand_btn.pressed.connect(_expand_slots)
 	start_btn = _mk_shop_btn(Vector2(760, 408), Vector2(200, 44), "开始")
 	start_btn.pressed.connect(_start_next_wave)
+	# v1.1 科技研究入口（第二行按钮）
+	tech_btn = _mk_shop_btn(Vector2(320, 458), Vector2(200, 40), "科技研究 🔔")
+	tech_btn.pressed.connect(_open_tech)
 	shop_layer.visible = false
 
 func _mk_shop_label(pos: Vector2, w: float, sz: int, col: Color) -> Label:
@@ -931,9 +968,159 @@ func _open_shop() -> void:
 	shop_layer.visible = true
 	_refresh_shop(false)  # 首次免费刷新
 
+# ---------- v1.1 经济深化：利息 / 猫铃铛 / 科技树 ----------
+
+func _hud_bell() -> void:
+	if bell_lbl != null:
+		bell_lbl.text = "铃铛 %d" % bells
+
+func _apply_interest() -> void:
+	var interest: int = int(fish / 100) * 5
+	if interest <= 0:
+		return
+	var mult: float = float(_tech_effects.get("interest_mult", 1.0))
+	interest = int(ceil(interest * mult))
+	fish += interest
+	float_text("存款利息 +%d 鱼干" % interest, Vector2(640, 260), Color(1.0, 0.85, 0.35), 18, 1.4, -30.0)
+	sfx_play("pickup")
+
+func _shop_price(cost: int) -> int:
+	return maxi(int(round(cost * (1.0 - float(_tech_effects.get("shop_discount_pct", 0.0))))), 1)
+
+func _refresh_price() -> int:
+	return int(_tech_effects.get("refresh_discount", 0))
+
+func tech_mult(key: String) -> float:
+	# 供 cat_unit 读取：技能伤害乘数
+	return 1.0 + float(_tech_effects.get(key, 0.0))
+
+func _open_tech() -> void:
+	sfx_play("pickup")
+	if tech_layer == null:
+		_build_tech()
+	tech_layer.visible = true
+
+func _close_tech() -> void:
+	sfx_play("pickup")
+	tech_layer.visible = false
+
+func _build_tech() -> void:
+	tech_layer = CanvasLayer.new()
+	tech_layer.layer = 30
+	add_child(tech_layer)
+	var dim := ColorRect.new()
+	dim.position = Vector2.ZERO
+	dim.size = Vector2(1280, 720)
+	dim.color = Color(0.0, 0.0, 0.0, 0.5)
+	tech_layer.add_child(dim)
+	var panel := Panel.new()
+	panel.position = Vector2(340, 90)
+	panel.size = Vector2(600, 560)
+	var psb := StyleBoxFlat.new()
+	psb.bg_color = Color(0.13, 0.11, 0.07, 0.97)
+	psb.border_color = Color(0.85, 0.72, 0.42, 0.9)
+	psb.set_border_width_all(2)
+	psb.set_corner_radius_all(16)
+	panel.add_theme_stylebox_override("panel", psb)
+	tech_layer.add_child(panel)
+	var title := Label.new()
+	title.position = Vector2(360, 104)
+	title.size = Vector2(560, 36)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_override("font", _font)
+	title.add_theme_font_size_override("font_size", 26)
+	title.add_theme_color_override("font_color", Color(1.0, 0.88, 0.5))
+	title.text = "猫铃铛科技（每局重置）· 铃铛 %d" % bells
+	title.name = "tech_title"
+	tech_layer.add_child(title)
+	for i in TECH_SCRIPT.TECH_ORDER.size():
+		var id: String = TECH_SCRIPT.TECH_ORDER[i]
+		var t: Dictionary = TECH_SCRIPT.TECHS[id]
+		var ry: float = 150.0 + i * 74.0
+		var nm := Label.new()
+		nm.position = Vector2(360, ry)
+		nm.size = Vector2(220, 30)
+		nm.add_theme_font_override("font", _font)
+		nm.add_theme_font_size_override("font_size", 20)
+		nm.add_theme_color_override("font_color", Color(1.0, 0.95, 0.75))
+		nm.text = t["name"]
+		tech_layer.add_child(nm)
+		tech_row_names.append(nm)
+		var ds := Label.new()
+		ds.position = Vector2(360, ry + 30)
+		ds.size = Vector2(330, 34)
+		ds.add_theme_font_override("font", _font)
+		ds.add_theme_font_size_override("font_size", 14)
+		ds.add_theme_color_override("font_color", Color(0.75, 0.8, 0.85))
+		ds.text = t["desc"]
+		tech_layer.add_child(ds)
+		tech_row_desc.append(ds)
+		var b := Button.new()
+		b.position = Vector2(700, ry + 6)
+		b.size = Vector2(220, 48)
+		b.add_theme_font_override("font", _font)
+		b.add_theme_font_size_override("font_size", 16)
+		b.pressed.connect(_on_tech_press.bind(id))
+		tech_layer.add_child(b)
+		tech_row_btns.append(b)
+	var close := Button.new()
+	close.position = Vector2(870, 104)
+	close.size = Vector2(60, 36)
+	close.text = "关闭"
+	close.add_theme_font_override("font", _font)
+	close.add_theme_font_size_override("font_size", 16)
+	close.pressed.connect(_close_tech)
+	tech_layer.add_child(close)
+	_tech_update_ui()
+	tech_layer.visible = false
+
+func _tech_update_ui() -> void:
+	if tech_layer == null:
+		return
+	var title: Label = tech_layer.get_node("tech_title")
+	title.text = "猫铃铛科技（每局重置）· 铃铛 %d" % bells
+	for i in TECH_SCRIPT.TECH_ORDER.size():
+		var id: String = TECH_SCRIPT.TECH_ORDER[i]
+		var t: Dictionary = TECH_SCRIPT.TECHS[id]
+		var lv: int = int(_tech_levels.get(id, 0))
+		var max_lv: int = t["max_level"]
+		var b: Button = tech_row_btns[i]
+		if lv >= max_lv:
+			b.text = "已满级 Lv%d" % lv
+			b.disabled = true
+		else:
+			var c: int = TECH_SCRIPT.cost(id, lv + 1)
+			b.text = "研究 Lv%d→%d 🔔%d" % [lv, lv + 1, c]
+			b.disabled = bells < c
+
+func _on_tech_press(id: String) -> void:
+	var t: Dictionary = TECH_SCRIPT.TECHS[id]
+	var lv: int = int(_tech_levels.get(id, 0))
+	if lv >= int(t["max_level"]):
+		return
+	var c: int = TECH_SCRIPT.cost(id, lv + 1)
+	if bells < c:
+		return
+	bells -= c
+	_tech_levels[id] = lv + 1
+	# 汇总效果
+	_tech_effects = {}
+	for tid in TECH_SCRIPT.TECH_ORDER:
+		var tl: int = int(_tech_levels.get(tid, 0))
+		if tl > 0:
+			var fx: Dictionary = TECH_SCRIPT.effects(tid, tl)
+			for k in fx:
+				_tech_effects[k] = fx[k]
+	float_text("%s 研究成功！" % t["name"], Vector2(640, 320), Color(1.0, 0.85, 0.4), 20, 1.2, -30.0)
+	sfx_play("levelup")
+	_recompute_bonds()
+	_shop_update_ui()
+	_tech_update_ui()
+	_hud_bell()
+
 func _refresh_shop(charge := true) -> void:
 	if charge:
-		var cost: int = maxi(SHOP_SCRIPT.refresh_cost(wave) - int(_buffs["refresh_discount"]), 1)  # v0.8 招牌折扣
+		var cost: int = maxi(SHOP_SCRIPT.refresh_cost(wave) - int(_buffs["refresh_discount"]) - _refresh_price(), 1)  # v0.8 招牌 + v1.1 招募达人
 		if fish < cost:
 			float_text("鱼干不足，刷新要 %d" % cost, Vector2(640, 330), Color(1.0, 0.6, 0.5), 18, 0.8, -40.0)
 			return
@@ -994,10 +1181,10 @@ func _shop_update_ui() -> void:
 				cu = cat_units[j]
 		nm.text = conf["name"]
 		rl.text = "%s · %s" % [CAT_DATA_SCRIPT.ROLE_NAMES[conf["role"]], CAT_DATA_SCRIPT.RARITY_NAMES[rarity]]
-		ct.text = "%d 鱼干 · %s" % [cost, "升星" if owned > 0 else "新猫"]
+		ct.text = "%d 鱼干 · %s" % [_shop_price(cost), "升星" if owned > 0 else "新猫"]
 		st.text = "★%d" % cu.star if cu != null and is_instance_valid(cu) else ""
-		b.disabled = fish < cost
-	var rc: int = SHOP_SCRIPT.refresh_cost(wave)
+		b.disabled = fish < _shop_price(cost)
+	var rc: int = maxi(SHOP_SCRIPT.refresh_cost(wave) - int(_buffs["refresh_discount"]) - _refresh_price(), 1)
 	refresh_btn.text = "刷新 %d 鱼干" % rc
 	refresh_btn.disabled = fish < rc
 	var ec: int = 99999
@@ -1014,7 +1201,7 @@ func _buy_slot(i: int) -> void:
 	if id == "":
 		return
 	var conf: Dictionary = CAT_DATA_SCRIPT.CATS[id]
-	var cost: int = SHOP_SCRIPT.cat_cost(conf["rarity"])
+	var cost: int = _shop_price(SHOP_SCRIPT.cat_cost(conf["rarity"]))
 	if fish < cost:
 		return
 	var owned_idx: int = -1
@@ -1247,6 +1434,7 @@ func _start_wave(w: int) -> void:
 	if w == 5 or w == 10 or w == 15:
 		_spawn_queue.append(6)  # Kind.BOSS（shuffle 后追加=最后出场）
 	_spawn_timer = 0.6
+	_recompute_bonds()  # v1.1 夜视效果随波次更新
 	float_text("第 %d 波！" % wave, Vector2(640, 140), Color(1.0, 0.9, 0.5), 30, 1.2, -30.0)
 
 func _spawn_one(force_kind: int = -1, p_wave: int = -1) -> void:
@@ -1279,6 +1467,7 @@ func _wave_clear() -> void:
 	if wave >= TOTAL_WAVES:
 		_end_game(true)
 	else:
+		_apply_interest()  # v1.1 存款利息
 		_open_shop()
 
 func _check_clear() -> void:
@@ -1294,6 +1483,15 @@ func on_enemy_killed(e: Variant) -> void:
 	kills += 1  # v0.9 结算统计
 	var fgain: int = int(round(e.fish * (1.0 + float(_buffs["fish_pct"]))))  # v0.8 鱼池加成
 	fish += fgain
+	# v1.1 猫铃铛掉落：精英 1、Boss 3、普通 0.5%
+	if e.kind == 4 or e.kind == 5:
+		bells += 1
+		float_text("铃铛+1", e.global_position + Vector2(0, -34), Color(1.0, 0.8, 0.3), 15, 0.6, -36.0)
+	elif e.kind == 6:
+		bells += 3
+	elif e.kind == 0 and randf() < 0.005:
+		bells += 1
+	_hud_bell()
 	fx_burst(e.global_position, Color(0.85, 0.3, 0.25), 8)
 	float_text("+%d" % fgain, e.global_position + Vector2(0, -16), Color(1.0, 0.85, 0.45), 16, 0.6, -40.0)
 	sfx_play("kill")
@@ -1620,6 +1818,7 @@ func _refresh_hud() -> void:
 	wave_lbl.text = "第 %d/%d 波" % [maxi(wave, 1), TOTAL_WAVES]
 	fish_lbl.text = "鱼干 %d" % fish
 	heart_lbl.text = "心 %d" % hearts
+	bell_lbl.text = "铃铛 %d" % bells  # v1.1
 	match state:
 		"menu":
 			state_lbl.text = ""

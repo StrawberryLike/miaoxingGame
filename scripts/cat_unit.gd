@@ -209,6 +209,11 @@ func cast_skill() -> void:
 	if not is_instance_valid(main):
 		return
 	var sk: String = conf.get("skill", "")
+	# v1.1 猫薄荷狂热科技：技能伤害乘数（临时放大 dmg，match 结束后恢复）
+	var sk_mult: float = main.tech_mult("skill_dmg_pct") if main.has_method("tech_mult") else 1.0
+	var old_dmg: float = dmg
+	if sk_mult != 1.0:
+		dmg = old_dmg * sk_mult
 	match sk:
 		"taishan":  # 泰山压顶：全场 dmg×2
 			for e in main.enemies:
@@ -308,6 +313,7 @@ func cast_skill() -> void:
 			main.float_text("雪狮之鬃！护盾展开", global_position + Vector2(0, -60), Color(0.75, 0.9, 1.0))
 		_:
 			pass
+	dmg = old_dmg  # v1.1 恢复（技能乘数只在 cast_skill 内生效）
 	# 技能音效映射：打击类/位移类/吼叫类各有专属，其余（buff/治疗）用 levelup
 	var sk_sfx: Dictionary = {
 		"taishan": "kill", "lianhuan": "swipe", "chongzhuang": "dash",
