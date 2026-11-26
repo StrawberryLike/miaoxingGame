@@ -130,6 +130,7 @@ func _ready() -> void:
 			"c": Color(0.25, 0.34, 0.15, rng.randf_range(0.25, 0.7)),
 		})
 	# 首发三猫（Q2 定案：固定 大橘+夜瞳+云朵）
+	_build_hud()  # 先建 HUD：名牌挂在 hud_layer 上
 	for id in ["daju", "yetong", "yunduo"]:
 		_add_cat_to_roster(id)
 	# 猫咖名牌
@@ -142,7 +143,6 @@ func _ready() -> void:
 	sign.add_theme_color_override("font_color", Color(1.0, 0.95, 0.75))
 	sign.text = "猫咖"
 	world.add_child(sign)
-	_build_hud()
 	_build_shop()
 	_recompute_bonds()
 	sfx_play("levelup")
@@ -158,7 +158,7 @@ func _add_cat_to_roster(id: String) -> void:
 	cu.setup(self, id, DEFENSE_SPOTS[roster.size()])
 	roster.append(id)
 	cat_units.append(cu)
-	# 猫名牌
+	# 猫名牌（挂在 HUD 层：永远浮在世界之上，不受战斗特效/半透明面板压暗）
 	var nl := Label.new()
 	nl.position = cu.global_position + Vector2(-90, -56)
 	nl.size = Vector2(180, 26)
@@ -166,8 +166,10 @@ func _add_cat_to_roster(id: String) -> void:
 	nl.add_theme_font_override("font", _font)
 	nl.add_theme_font_size_override("font_size", 20)
 	nl.add_theme_color_override("font_color", Color(1.0, 0.95, 0.7))
+	nl.add_theme_color_override("font_outline_color", Color(0.05, 0.05, 0.1, 0.9))
+	nl.add_theme_constant_override("outline_size", 3)
 	nl.text = "%s · %s" % [CAT_DATA_SCRIPT.CATS[id]["name"], CAT_DATA_SCRIPT.ROLE_NAMES[CAT_DATA_SCRIPT.CATS[id]["role"]]]
-	world.add_child(nl)
+	hud_layer.add_child(nl)
 	cu.set_meta("name_lbl", nl)
 
 func _recompute_bonds() -> void:
@@ -200,8 +202,10 @@ func _auto_drive() -> void:
 				if shop_slots[i] != "" and _can_afford_slot(i):
 					_buy_slot(i)
 			# 有钱就扩容
-			var cost: int = SHOP_SCRIPT.SLOT_COST[slots_cap - 3] if slots_cap - 3 < SHOP_SCRIPT.SLOT_COST.size() else 99999
-			if slots_cap < 8 and fish >= cost:
+			var ec: int = 99999
+			if slots_cap - 3 < SHOP_SCRIPT.SLOT_COST.size():
+				ec = SHOP_SCRIPT.SLOT_COST[slots_cap - 3]
+			if slots_cap < 8 and fish >= ec:
 				_expand_slots()
 			_start_next_wave()
 
@@ -262,6 +266,12 @@ func _build_shop() -> void:
 	var panel := Panel.new()
 	panel.position = Vector2(290, 140)
 	panel.size = Vector2(700, 420)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.07, 0.08, 0.13, 0.82)
+	sb.border_color = Color(0.75, 0.65, 0.4, 0.9)
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(12)
+	panel.add_theme_stylebox_override("panel", sb)
 	shop_layer.add_child(panel)
 	shop_title = Label.new()
 	shop_title.position = Vector2(300, 150)
