@@ -9,13 +9,13 @@ const CATS := {
 	"daju": {
 		"name": "大橘", "rarity": "N",
 		"role": "hunter", "coat": "warm", "size": "normal",
-		"hp": 220, "atk": 22, "atk_spd": 0.75, "range": 180,
+		"hp": 220, "atk": 30, "atk_spd": 0.75, "range": 180,
 		"color": "#E8943D", "skill": "taishan", "skill_cd": 20.0, "desc": "均衡输出，新手友好",
 	},
 	"yetong": {
 		"name": "夜瞳", "rarity": "N",
 		"role": "mystic", "coat": "dark", "size": "normal",
-		"hp": 180, "atk": 8, "atk_spd": 1.1, "range": 170,
+		"hp": 180, "atk": 12, "atk_spd": 1.1, "range": 170,
 		"color": "#333042", "skill": "yekong", "skill_cd": 24.0, "desc": "诅咒减速 35%",
 	},
 	"yunduo": {
@@ -111,6 +111,13 @@ const ROLE_NAMES := {"hunter": "猎手", "guardian": "守护", "healer": "治愈
 const COAT_NAMES := {"warm": "暖色", "cool": "冷色", "dark": "深色", "multi": "花色"}
 const SIZE_NAMES := {"big": "大个子", "small": "小个子", "normal": "匀称"}
 const RARITY_NAMES := {"N": "田园猫", "SR": "品种猫", "SSR": "稀有品种"}
+
+# v0.8 职业攻击距离（GDD v4 定案 Q3，已按三洞口实战校准放大近战档）：
+# 猎手=近战挥爪 170 / 守护=近战拦截 150 / 治愈=治疗光环 220 / 玄学=远程施法 260
+const ROLE_ATTACK_RANGE := {
+	"hunter": 170.0, "guardian": 150.0, "healer": 220.0, "mystic": 260.0,
+}
+
 
 # 技能中文名（商店/图鉴展示）
 const SKILL_NAMES := {

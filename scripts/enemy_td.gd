@@ -4,13 +4,13 @@ extends Node2D
 enum Kind { NORMAL, FAST, FAT, BIG, BURROW, SHIELD, BOSS }
 
 const KIND_CONF := {
-	Kind.NORMAL: {"hp": 40.0, "speed": 60.0, "radius": 11.0, "color": Color(0.62, 0.60, 0.58), "fish": 3},
-	Kind.FAST:   {"hp": 22.0, "speed": 100.0, "radius": 8.0, "color": Color(0.82, 0.36, 0.32), "fish": 3},
-	Kind.FAT:    {"hp": 80.0, "speed": 40.0, "radius": 17.0, "color": Color(0.45, 0.56, 0.78), "fish": 6},
-	Kind.BIG:    {"hp": 150.0, "speed": 45.0, "radius": 22.0, "color": Color(0.55, 0.40, 0.26), "fish": 15},
-	Kind.BURROW: {"hp": 70.0, "speed": 55.0, "radius": 12.0, "color": Color(0.78, 0.56, 0.24), "fish": 8},
-	Kind.SHIELD: {"hp": 100.0, "speed": 38.0, "radius": 16.0, "color": Color(0.52, 0.52, 0.58), "fish": 8},
-	Kind.BOSS:   {"hp": 1200.0, "speed": 26.0, "radius": 88.0, "color": Color(0.42, 0.28, 0.20), "fish": 60},
+	Kind.NORMAL: {"hp": 32.0, "speed": 48.0, "radius": 11.0, "color": Color(0.62, 0.60, 0.58), "fish": 3},
+	Kind.FAST:   {"hp": 18.0, "speed": 80.0, "radius": 8.0, "color": Color(0.82, 0.36, 0.32), "fish": 3},
+	Kind.FAT:    {"hp": 64.0, "speed": 34.0, "radius": 17.0, "color": Color(0.45, 0.56, 0.78), "fish": 6},
+	Kind.BIG:    {"hp": 130.0, "speed": 36.0, "radius": 22.0, "color": Color(0.55, 0.40, 0.26), "fish": 15},
+	Kind.BURROW: {"hp": 70.0, "speed": 46.0, "radius": 12.0, "color": Color(0.78, 0.56, 0.24), "fish": 8},
+	Kind.SHIELD: {"hp": 100.0, "speed": 32.0, "radius": 16.0, "color": Color(0.52, 0.52, 0.58), "fish": 8},
+	Kind.BOSS:   {"hp": 1200.0, "speed": 22.0, "radius": 88.0, "color": Color(0.42, 0.28, 0.20), "fish": 60},
 }
 # 真精灵（assets/sprites/）；不存在则回退几何绘制
 const KIND_SPRITE := {
@@ -53,7 +53,7 @@ var _sprite: Sprite2D = null        # 真精灵（有则优先显示）
 var _flash: float = 0.0             # 受击闪白
 var _prev_x: float = 0.0            # 用于精灵左右翻转
 
-func setup(p_main: Variant, p_kind: int, p_wave: int) -> void:
+func setup(p_main: Variant, p_kind: int, p_wave: int, p_spawn: Vector2 = Vector2(640.0, 715.0)) -> void:
 	main = p_main
 	kind = p_kind
 	var conf: Dictionary = KIND_CONF[p_kind]
@@ -61,7 +61,9 @@ func setup(p_main: Variant, p_kind: int, p_wave: int) -> void:
 	max_hp = hp
 	base_speed = conf["speed"]
 	fish = conf["fish"]
-	path_points = main.PATH_POINTS
+	# v0.8 防守战：出生洞口 → 猫咖门前（两点直线，不再沿小路）
+	var target: Vector2 = main.CAFE_DOOR if is_instance_valid(main) and "CAFE_DOOR" in main else Vector2(640.0, 130.0)
+	path_points = PackedVector2Array([p_spawn, target])
 	_recalc_segs()
 	# 加载真精灵（不存在则几何回退）
 	var tex_path: String = "res://assets/sprites/" + KIND_SPRITE[p_kind] + ".png"

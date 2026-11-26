@@ -45,6 +45,22 @@ var _sprite: Sprite2D = null   # 真猫精灵（v0.7.5，null=几何回退）
 var _sprite_flash: float = 0.0  # 精灵受击/技能闪烁
 var _lunge: float = 0.0  # 挥爪前倾计时（近战表现）
 var _lunge_dir: Vector2 = Vector2.RIGHT
+var _beam_target: Vector2 = Vector2.INF  # 远程光束目标（_draw 画光柱，INF=无）
+var _beam_t: float = 0.0                # 光束剩余显示时间
+
+# v0.8 远程施法：命中+目标粒子+光束视觉（无弹体）
+func _do_ranged(t: Variant) -> void:
+	facing = (t.global_position - global_position).normalized()
+	var crit_roll: float = crit_base + _buff_crit()
+	var is_crit: bool = randf() < crit_roll
+	var dealt: float = dmg * (2.0 if is_crit else 1.0)
+	t.take_hit(dealt)
+	_beam_target = t.global_position
+	_beam_t = 0.18
+	main.fx_burst(t.global_position, Color(0.75, 0.65, 1.0), 6)
+	if is_crit:
+		main.float_text("暴击!", t.global_position, Color(1.0, 0.85, 0.2), 14)
+	main.sfx_play("shoot")
 
 # 受伤（v0.7 Boss/精英可用）：减伤吃 dmg_reduce_pct
 func take_damage(dmg_in: float) -> void:
@@ -64,6 +80,7 @@ func setup(p_main: Variant, p_id: String, spot: Vector2) -> void:
 	cat_id = p_id
 	conf = load("res://scripts/cat_data.gd").CATS[p_id]
 	global_position = spot
+	home = spot  # v0.8 驻防点（拖拽布防后=拖放位置）
 	_apply_stats()
 	# v0.7.5 真猫精灵：有 PNG 纹理就显示，无纹理回退几何绘制
 	var tex_path: String = "res://assets/sprites/cat_" + p_id + ".png"
@@ -81,10 +98,11 @@ func _apply_stats() -> void:
 	_base_dmg = conf["atk"] * mult
 	max_hp = conf["hp"] * mult
 	hp = max_hp
-	_base_range = conf["range"]
+	# v0.8 职业距离（GDD v4 Q3）：猎手 100 / 守护 90 / 治愈 220 / 玄学 260
+	_base_range = load("res://scripts/cat_data.gd").ROLE_ATTACK_RANGE.get(conf.get("role", "hunter"), 100.0)
 	atk_range = _base_range
 	_base_interval = conf["atk_spd"]
-	_base_cd = SKILL_CD.get(cat_id, 20.0)
+	_base_cd = SKILL_CD.get(cat_id, conf.get("skill_cd", 20.0))
 	# 重置羁绊叠加
 	dmg = _base_dmg
 	atk_interval = _base_interval
@@ -143,6 +161,9 @@ func _do_attack(dmg_mult: float = 1.0) -> void:
 	var is_crit: bool = randf() < crit_roll
 	var dealt: float = dmg * dmg_mult * (2.0 if is_crit else 1.0)
 	t.take_hit(dealt)
+	# v0.8 近战拦截感：命中带小击退（老鼠被猫拍退，攻击窗口变长）
+	if t.has_method("knockback"):
+		t.knockback(14.0)
 	_lunge = 0.15
 	_lunge_dir = facing
 	main.fx_burst(global_position + facing * 34.0, Color(1.0, 1.0, 0.92), 5)
@@ -150,8 +171,15 @@ func _do_attack(dmg_mult: float = 1.0) -> void:
 		main.float_text("暴击!", t.global_position, Color(1.0, 0.85, 0.2), 14)
 	main.sfx_play("swipe")
 
+# v0.8 攻击模式由职业决定（GDD v4 Q3）：
+# hunter/guardian → melee 近战挥爪；mystic → ranged 远程施法；healer → heal 治疗光环
 func attack_mode() -> String:
-	return ATTACK_MODE.get(cat_id, "single")
+	var role: String = conf.get("role", "hunter")
+	if role == "healer":
+		return "heal"
+	if role == "mystic":
+		return "ranged"
+	return "melee"
 
 func star_up() -> void:
 	star = mini(star + 1, load("res://scripts/shop_logic.gd").STAR_MAX)
@@ -296,12 +324,81 @@ func _top_targets(n: int) -> Array:
 	lst.sort_custom(func(a, b): return a.progress > b.progress)
 	return lst.slice(0, n)
 
+# ── v0.8 防守战行为：驻防点(home)=拖拽位置；敌人进入视野迎击，无敌归位 ──
+var home: Vector2 = Vector2(640.0, 430.0)
+var _move_speed: float = 160.0
+
+func _nearest_enemy() -> Variant:
+	var best: Variant = null
+	var best_d: float = INF
+	for e in main.enemies:
+		if is_instance_valid(e) and e.has_method("take_hit"):
+			var d: float = global_position.distance_to(e.global_position)
+			if d < best_d:
+				best_d = d
+				best = e
+	return best
+
+func _go_home(delta: float) -> void:
+	var to_home: Vector2 = home - global_position
+	if to_home.length() > 6.0:
+		global_position += to_home.normalized() * _move_speed * delta
+		facing = to_home.normalized()
+		_sync_name_lbl()
+
+func _guard_follow_wounded(delta: float) -> void:
+	var best: Variant = null
+	var best_r: float = 1.0
+	for cu in main.cat_units:
+		if is_instance_valid(cu) and cu != self and not cu.down_until > 0.0:
+			var r: float = cu.hp / maxf(cu.max_hp, 1.0)
+			if r < best_r:
+				best_r = r
+				best = cu
+	if best != null and best_r < 1.0:
+		var d: float = global_position.distance_to(best.global_position)
+		if d > atk_range * 0.8:
+			var dir: Vector2 = (best.global_position - global_position).normalized()
+			var target_pos: Vector2 = global_position + dir * _move_speed * delta
+			if home.distance_to(target_pos) <= 120.0:
+				global_position = target_pos
+				facing = dir
+				_sync_name_lbl()
+	else:
+		_go_home(delta)
+
+func _update_guard_move(delta: float) -> void:
+	if main.get("_drag_cat") == self:
+		return  # 玩家拖拽布防中：不动
+	if attack_mode() == "heal":
+		_guard_follow_wounded(delta)
+		return
+	var t: Variant = _nearest_enemy()
+	if is_instance_valid(t):
+		var dir: Vector2 = (t.global_position - global_position).normalized()
+		facing = dir
+		var d: float = global_position.distance_to(t.global_position)
+		# 站桩塔防：最多前压 home 外 80px 拦截，不追出防线（防追击漏防）
+		if d > atk_range + 10.0:
+			var target_pos: Vector2 = global_position + dir * _move_speed * delta
+			if home.distance_to(target_pos) <= 80.0:
+				global_position = target_pos
+				_sync_name_lbl()
+	else:
+		_go_home(delta)
+
+func _sync_name_lbl() -> void:
+	var nl: Variant = get_meta("name_lbl")
+	if nl != null and is_instance_valid(nl):
+		nl.position = global_position + Vector2(-90, -56)
+
 func _process(delta: float) -> void:
 	if not is_instance_valid(main):
 		return
 	_flash = maxf(0.0, _flash - delta)
 	_skill_timer = maxf(0.0, _skill_timer - delta)
 	_cd_timer -= delta
+	_beam_t = maxf(0.0, _beam_t - delta)
 	# 回血（羁绊 regen + 装备 regen）
 	var regen_total: float = _bond_effects.get("regen", 0.0) + _item_bonus("regen")
 	if regen_total > 0.0 and not down_until > 0.0:
@@ -317,13 +414,33 @@ func _process(delta: float) -> void:
 		else:
 			queue_redraw()
 			return
+	# v0.8 防守战：迎敌/归位（拖拽中的猫不自动移动）
+	_update_guard_move(delta)
 	match attack_mode():
-		"single":
+		"melee", "single":
 			if _cd_timer <= 0.0:
 				var t: Variant = _find_target()
 				if is_instance_valid(t):
 					_cd_timer = atk_interval / _buff_spd_mult()
 					_do_attack()
+		"ranged":
+			if _cd_timer <= 0.0:
+				var t: Variant = _find_target()
+				if is_instance_valid(t):
+					_cd_timer = atk_interval / _buff_spd_mult()
+					_do_ranged(t)
+		"heal":
+			_dot_timer -= delta
+			if _dot_timer <= 0.0:
+				_dot_timer = 1.0
+				var healed: bool = false
+				for cu in main.cat_units:
+					if is_instance_valid(cu) and cu != self and not cu.down_until > 0.0 and cu.hp < cu.max_hp:
+						if global_position.distance_to(cu.global_position) <= atk_range:
+							cu.hp = minf(cu.max_hp, cu.hp + dmg)
+							healed = true
+				if healed:
+					_flash = 0.3
 		"aoe":
 			if _cd_timer <= 0.0:
 				var t: Variant = _find_target()
@@ -388,18 +505,24 @@ func _draw() -> void:
 	draw_arc(Vector2.ZERO, 30.0, 0, TAU, 24, Color(0.75, 0.7, 0.55, 0.8), 2.0)
 	# 攻击范围圈
 	var ring_col: Color
-	if attack_mode() == "aura":
-		ring_col = Color(0.99, 0.88, 0.55, 0.25 + _flash * 0.4)
-	elif attack_mode() == "aoe":
-		ring_col = Color(0.55, 0.45, 0.85, 0.12 + _flash * 0.6)
-	else:
-		ring_col = Color(0.95, 0.85, 0.6, 0.06)
+	match attack_mode():
+		"heal":
+			ring_col = Color(0.55, 0.95, 0.6, 0.2 + _flash * 0.4)
+		"ranged", "aoe":
+			ring_col = Color(0.65, 0.55, 0.95, 0.12 + _flash * 0.6)
+		_:
+			ring_col = Color(0.95, 0.85, 0.6, 0.06)
 	draw_arc(Vector2.ZERO, atk_range, 0, TAU, 48, ring_col, 2.0)
 	# 挥爪弧线（近战特效）
 	if _lunge > 0.0:
 		var k: float = _lunge / 0.15
 		var ang: float = facing.angle()
 		draw_arc(Vector2.ZERO, 40.0, ang - 0.9, ang + 0.9, 10, Color(1.0, 1.0, 0.95, 0.75 * k), 4.0)
+	# 远程光束（v0.8 玄学施法视觉）
+	if _beam_t > 0.0:
+		var k2: float = _beam_t / 0.18
+		draw_line(Vector2.ZERO, _beam_target - global_position, Color(0.8, 0.7, 1.0, 0.7 * k2), 3.0)
+		draw_circle(_beam_target - global_position, 6.0 * k2, Color(0.85, 0.75, 1.0, 0.5 * k2))
 	# 有真猫精灵：不画几何身体（v0.7.5）
 	if _sprite != null:
 		for i in range(star):

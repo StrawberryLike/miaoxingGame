@@ -1,24 +1,26 @@
 extends Node2D
-# 《招财猫咖啡》（暂定名）v0.6 主循环：吟游之诗式阵容防守。
-# 老鼠从左侧洞口沿小路走向猫咖；波间商店抽猫（图鉴池 55/35/10）+ 凑羁绊 + 升星；
+# 《招财猫咖啡》（暂定名）v0.8 主循环：吟游之诗式防守战（GDD v4 定案）。
+# 猫咖基地在上方中央，三个老鼠洞口在下方，老鼠直线扑猫咖；
+# 开局 30 秒准备期拖拽布防（波间商店期也可调整），猫咪自动战斗，玩家放技能+经营阵容。
 # 首发三猫 大橘/夜瞳/云朵 按 1/2/3 放大招；守 15 波天亮。
 
 const WINDOW_SIZE := Vector2(1280, 720)
 const TOTAL_WAVES := 15
 const MAX_HEARTS := 10
 const INTRO_TIME := 5.0
+const PREP_TIME := 30.0   # 开局准备期：拖拽布防
 
-# 蜿蜒小路：洞口(左) → 猫咖(右下)
-var PATH_POINTS := PackedVector2Array([
-	Vector2(40, 260), Vector2(300, 260), Vector2(300, 470), Vector2(560, 470),
-	Vector2(560, 250), Vector2(830, 250), Vector2(830, 490), Vector2(1050, 490),
-	Vector2(1050, 620), Vector2(1240, 620),
-])
+# v0.8 防守战布局：猫咖基地门（上方中央）+ 三个老鼠洞口（下方）
+const CAFE_DOOR := Vector2(640.0, 150.0)
+const HOLE_POS := [
+	Vector2(150.0, 660.0), Vector2(640.0, 690.0), Vector2(1130.0, 660.0),
+]
 
-# 猫咖前场防线 8 个猫位（咖位上限 8）
-const DEFENSE_SPOTS := [
-	Vector2(230, 340), Vector2(430, 380), Vector2(620, 330), Vector2(760, 400),
-	Vector2(880, 350), Vector2(1000, 420), Vector2(930, 540), Vector2(1080, 560),
+# 默认布防位（拖拽前的初始站位：猫咖门前扇形，前压到中场便于拦截）
+const DEFAULT_SPOTS := [
+	Vector2(640.0, 430.0), Vector2(540.0, 440.0), Vector2(740.0, 440.0),
+	Vector2(470.0, 480.0), Vector2(810.0, 480.0), Vector2(640.0, 500.0),
+	Vector2(550.0, 540.0), Vector2(730.0, 540.0),
 ]
 
 const NIGHT_COLOR := Color(0.16, 0.20, 0.32)
@@ -63,6 +65,9 @@ var fish: int = 0
 var game_over: bool = false
 
 var intro_timer: float = INTRO_TIME
+var prep_timer: float = PREP_TIME
+var _drag_cat: Variant = null      # 拖拽中的猫（布防）
+var _drag_off: Vector2 = Vector2.ZERO
 var _spawn_queue: Array = []
 var _spawn_timer: float = 0.0
 var _shake_t: float = 0.0
@@ -142,31 +147,27 @@ func _ready() -> void:
 	_build_hud()  # 先建 HUD：名牌挂在 hud_layer 上
 	for id in ["daju", "yetong", "yunduo"]:
 		_add_cat_to_roster(id)
-	# v0.7.5 场景真背景（AI 生成：草地/小屋/洞口；不存在则回退程序绘制）
-	if ResourceLoader.exists("res://assets/sprites/bg_grass.png"):
-		_bg_grass = Sprite2D.new()
-		_bg_grass.texture = load("res://assets/sprites/bg_grass.png")
-		_bg_grass.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-		_bg_grass.position = Vector2(640, 360)
-		_bg_grass.z_index = -10
-		world.add_child(_bg_grass)
+	# v0.8 防守战：背景全程序绘制（旧 AI 草地是小路构图，与本版布局不匹配，暂不挂载；
+	# 新版三洞口+上方基地的 AI 背景图后续生成再接入）
 	if ResourceLoader.exists("res://assets/sprites/bg_hole.png"):
-		_bg_hole = Sprite2D.new()
-		_bg_hole.texture = load("res://assets/sprites/bg_hole.png")
-		_bg_hole.position = PATH_POINTS[0] + Vector2(2, -26)
-		_bg_hole.scale = Vector2(0.5, 0.5)
-		_bg_hole.z_index = 2
-		world.add_child(_bg_hole)
+		for hp in HOLE_POS:
+			var h2 := Sprite2D.new()
+			h2.texture = load("res://assets/sprites/bg_hole.png")
+			h2.position = hp + Vector2(0, 24)
+			h2.scale = Vector2(0.42, 0.42)
+			h2.z_index = 2
+			world.add_child(h2)
+		_bg_hole = null  # 三洞口独立精灵（_update_scene_tint 不需要单例）
 	if ResourceLoader.exists("res://assets/sprites/bg_house.png"):
 		_bg_house = Sprite2D.new()
 		_bg_house.texture = load("res://assets/sprites/bg_house.png")
-		_bg_house.position = Vector2(1230, 630)
+		_bg_house.position = CAFE_DOOR + Vector2(0, -70)
 		_bg_house.scale = Vector2(0.9, 0.9)
 		_bg_house.z_index = 2
 		world.add_child(_bg_house)
 	# 猫咖名牌
 	var sign := Label.new()
-	sign.position = Vector2(1170, 668)
+	sign.position = CAFE_DOOR + Vector2(-70, -168)
 	sign.size = Vector2(140, 30)
 	sign.z_index = 3
 	sign.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -195,7 +196,7 @@ func _ready() -> void:
 func _add_cat_to_roster(id: String) -> void:
 	var cu: Variant = CAT_UNIT_SCRIPT.new()
 	world.add_child(cu)
-	cu.setup(self, id, DEFENSE_SPOTS[roster.size()])
+	cu.setup(self, id, DEFAULT_SPOTS[roster.size()])
 	roster.append(id)
 	cat_units.append(cu)
 	# 猫名牌（挂在 HUD 层：永远浮在世界之上，不受战斗特效/半透明面板压暗）
@@ -236,6 +237,9 @@ func _bond_text() -> String:
 # ---------- 自动驾驶（平衡测试） ----------
 
 func _auto_drive() -> void:
+	if state == "prep":
+		_start_wave(1)  # 自动驾驶跳过 30 秒布防
+		return
 	if _auto_mode == "passive":
 		if state == "shop":
 			_start_next_wave()  # 被动档：只开波，不买猫不放技能（挂机难度基线）
@@ -291,7 +295,7 @@ func _build_hud() -> void:
 	intro_lbl.size = Vector2(500, 200)
 	intro_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	intro_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	intro_lbl.text = "老鼠夜袭猫咖！守住 15 波！\n\n三只猫自动扑咬老鼠，你负责指挥\n\n波间商店：抽猫 · 升星 · 扩容\n按 1-8 放大招（对应招募顺序）"
+	intro_lbl.text = "老鼠夜袭猫咖！守住 15 波！\n\n拖拽猫咪布置防线（准备期 30 秒）\n\n波间商店：抽猫 · 升星 · 扩容\n按 1-8 放大招（对应招募顺序）"
 	result_lbl = _mk_label(Vector2(440, 300), "", 44, Color(1, 1, 1))
 	result_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	result_lbl.visible = false
@@ -469,7 +473,7 @@ func _buy_slot(i: int) -> void:
 		fish -= cost
 		_add_cat_to_roster(id)
 		float_text("%s 加入猫咖！" % conf["name"], Vector2(640, 330), Color(1.0, 0.9, 0.4), 20, 1.0, -40.0)
-		fx_burst(DEFENSE_SPOTS[roster.size() - 1], Color(1.0, 0.9, 0.5), 12)
+		fx_burst(DEFAULT_SPOTS[roster.size() - 1], Color(1.0, 0.9, 0.5), 12)
 		sfx_play("pickup")
 		shop_slots[i] = ""
 	_recompute_bonds()
@@ -495,13 +499,18 @@ func _start_next_wave() -> void:
 
 # ---------- 波次 ----------
 
+func _start_prep() -> void:
+	state = "prep"
+	prep_timer = PREP_TIME
+	float_text("布防时间 %d 秒：拖拽猫咪到防线位置！" % int(PREP_TIME), Vector2(640, 260), Color(1.0, 0.95, 0.7), 22, 1.5, -30.0)
+
 func wave_config(w: int) -> Dictionary:
 	var confs := {
-		1: {"count": 12, "fast_p": 0.0, "fat_p": 0.0, "big_n": 0, "interval": 1.3},
-		2: {"count": 16, "fast_p": 0.10, "fat_p": 0.0, "big_n": 0, "interval": 1.15},
-		3: {"count": 20, "fast_p": 0.20, "fat_p": 0.0, "big_n": 0, "interval": 1.0},
-		4: {"count": 22, "fast_p": 0.20, "fat_p": 0.05, "big_n": 1, "interval": 0.95},
-		5: {"count": 26, "fast_p": 0.25, "fat_p": 0.05, "big_n": 1, "interval": 0.85},
+		1: {"count": 8, "fast_p": 0.0, "fat_p": 0.0, "big_n": 0, "interval": 1.6},
+		2: {"count": 12, "fast_p": 0.10, "fat_p": 0.0, "big_n": 0, "interval": 1.4},
+		3: {"count": 16, "fast_p": 0.20, "fat_p": 0.0, "big_n": 0, "interval": 1.2},
+		4: {"count": 20, "fast_p": 0.20, "fat_p": 0.05, "big_n": 1, "interval": 1.1},
+		5: {"count": 24, "fast_p": 0.25, "fat_p": 0.05, "big_n": 1, "interval": 0.95},
 		6: {"count": 28, "fast_p": 0.25, "fat_p": 0.08, "big_n": 2, "interval": 0.8},
 		7: {"count": 32, "fast_p": 0.30, "fat_p": 0.10, "big_n": 2, "interval": 0.7},
 		8: {"count": 34, "fast_p": 0.30, "fat_p": 0.12, "big_n": 3, "interval": 0.65},
@@ -555,7 +564,18 @@ func _spawn_one(force_kind: int = -1, p_wave: int = -1) -> void:
 	var kind: int = _spawn_queue.pop_back() if (force_kind < 0 and not _spawn_queue.is_empty()) else force_kind
 	var e: Variant = ENEMY_SCRIPT.new()
 	enemy_layer.add_child(e)
-	e.setup(self, kind, p_wave if p_wave >= 0 else wave)
+	# v0.8 防守战：洞口渐进——前 2 波正下、3/4 波单边、第 5 波起三洞齐开（Boss 固定正下）
+	var spawn_pos: Vector2 = HOLE_POS[1]
+	if kind != 6:
+		var pool: Array = [1]
+		if wave == 3:
+			pool = [0, 1]
+		elif wave == 4:
+			pool = [1, 2]
+		elif wave >= 5:
+			pool = [0, 1, 2]
+		spawn_pos = HOLE_POS[pool[randi_range(0, pool.size() - 1)]]
+	e.setup(self, kind, p_wave if p_wave >= 0 else wave, spawn_pos)
 	enemies.append(e)
 	if kind == 6:
 		shake(0.8)
@@ -650,10 +670,10 @@ func on_enemy_reached(e: Variant) -> void:
 func heal_heart() -> void:
 	if hearts < MAX_HEARTS:
 		hearts += 1
-		float_text("猫咖 +1 心", Vector2(1240, 560), Color(1.0, 0.7, 0.8), 20, 0.9, -40.0)
+		float_text("猫咖 +1 心", CAFE_DOOR + Vector2(0, -90), Color(1.0, 0.7, 0.8), 20, 0.9, -40.0)
 	else:
 		fish += 30
-		float_text("心已满 +30 鱼干", Vector2(1240, 560), Color(1.0, 0.85, 0.45), 20, 0.9, -40.0)
+		float_text("心已满 +30 鱼干", CAFE_DOOR + Vector2(0, -90), Color(1.0, 0.85, 0.45), 20, 0.9, -40.0)
 
 # ---------- 技能 ----------
 
@@ -737,12 +757,43 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("restart"):
 		get_tree().reload_current_scene()
 		return
+	# v0.8 拖拽布防：准备期/商店期左键拖猫（wave 期锁定）
+	if (state == "prep" or state == "shop") and not game_over:
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+			if event.pressed:
+				var mp: Vector2 = get_global_mouse_position()
+				var best: Variant = null
+				var best_d: float = 48.0
+				for cu in cat_units:
+					if is_instance_valid(cu) and cu.global_position.distance_to(mp) < best_d:
+						best = cu
+						best_d = cu.global_position.distance_to(mp)
+				if best != null:
+					_drag_cat = best
+					_drag_off = best.global_position - mp
+			else:
+				if _drag_cat != null and is_instance_valid(_drag_cat):
+					_drag_cat.home = _drag_cat.global_position  # 松手=新驻防点
+				_drag_cat = null
 	if event is InputEventKey and event.pressed and not event.echo:
 		var key_list := [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8]
 		for i in key_list.size():
 			if event.keycode == key_list[i]:
 				_on_skill(i)
 				break
+
+# 拖拽中跟随鼠标（限制在战场内）
+func _update_drag() -> void:
+	if _drag_cat == null or not is_instance_valid(_drag_cat):
+		_drag_cat = null
+		return
+	var mp: Vector2 = get_global_mouse_position()
+	var target: Vector2 = (mp + _drag_off).clamp(Vector2(30, 200), Vector2(1250, 680))
+	_drag_cat.global_position = target
+	# 名牌跟随
+	var nl: Variant = _drag_cat.get_meta("name_lbl")
+	if nl != null and is_instance_valid(nl):
+		nl.position = _drag_cat.global_position + Vector2(-90, -56)
 
 # ---------- 主循环 ----------
 
@@ -771,6 +822,7 @@ func _process(delta: float) -> void:
 			return
 	if _auto_mode != "" and not game_over:
 		_auto_drive()
+	_update_drag()
 	if _shake_t > 0.0:
 		_shake_t -= delta
 		world.position = Vector2(randf_range(-1, 1), randf_range(-1, 1)) * _shake_mag * exp(-_shake_t * 2.0)
@@ -781,7 +833,11 @@ func _process(delta: float) -> void:
 			"intro":
 				intro_timer -= delta
 				if intro_timer <= 0.0:
-					_open_shop()
+					_start_prep()
+			"prep":
+				prep_timer -= delta
+				if prep_timer <= 0.0:
+					_start_wave(1)
 			"wave":
 				if not _spawn_queue.is_empty():
 					_spawn_timer -= delta
@@ -816,10 +872,12 @@ func _refresh_hud() -> void:
 	match state:
 		"intro":
 			state_lbl.text = "老鼠快来了，猫咪们各就各位！"
+		"prep":
+			state_lbl.text = "布防中（%d 秒）：拖拽猫咪摆阵型" % int(maxf(prep_timer, 0.0) + 0.99)
 		"wave":
 			state_lbl.text = "第 %d 波进攻中！守住猫咖，漏鼠会扣心" % wave
 		"shop":
-			state_lbl.text = "波间休整：抽猫 · 升星 · 凑羁绊"
+			state_lbl.text = "波间休整：抽猫 · 升星 · 拖拽微调阵型"
 		"over":
 			state_lbl.text = ""
 	# 阵容栏
@@ -838,7 +896,9 @@ func _refresh_hud() -> void:
 		var sk_conf: Dictionary = CAT_DATA_SCRIPT.CATS[roster[i]]
 		sk_parts.append("%d:%s%s" % [i + 1, sk_conf["name"], CAT_DATA_SCRIPT.SKILL_NAMES.get(sk_conf["skill"], "")])
 	skill_lbl.text = "技能键  %s    R 重开" % "  ".join(sk_parts)
-	intro_lbl.visible = state == "intro"
+	intro_lbl.visible = state == "intro" or state == "prep"
+	if state == "prep":
+		intro_lbl.text = "布防时间：%d 秒\n\n左键拖拽猫咪，摆出你的阵型！\n（治疗猫放中间，近战挡洞口方向）" % int(maxf(prep_timer, 0.0) + 0.99)
 
 func _draw() -> void:
 	var t: float = clampf((wave - 1.0) / TOTAL_WAVES, 0.0, 1.0)
@@ -847,33 +907,20 @@ func _draw() -> void:
 	if _dawn_now > 0.0:
 		t = 1.0  # Boss 已倒：瞬间黎明
 	var bg: Color = NIGHT_COLOR.lerp(DAWN_COLOR, t)
-	if _bg_grass != null:
-		# AI 草地背景：极淡夜色覆盖层（深夜 0.18 → 黎明 0.04，保持画面通透）
-		draw_rect(Rect2(0, 0, 1280, 720), Color(bg.r, bg.g, bg.b, 0.18 - 0.14 * t))
-		# 小路（画在 AI 草地上）
-		for i in range(PATH_POINTS.size() - 1):
-			var a: Vector2 = PATH_POINTS[i]
-			var b: Vector2 = PATH_POINTS[i + 1]
-			draw_line(a, b, Color(0.45, 0.36, 0.24, 0.85), 46.0)
-		for i in range(PATH_POINTS.size() - 1):
-			draw_line(PATH_POINTS[i], PATH_POINTS[i + 1], Color(0.58, 0.49, 0.34, 0.9), 3.0)
-		return
-	# ---- 无 AI 背景时的程序回退（原实现）----
 	draw_rect(Rect2(0, 0, 1280, 720), bg)
 	for g in _grass:
 		draw_circle(g["pos"], g["size"], g["c"])
-	for i in range(PATH_POINTS.size() - 1):
-		var a: Vector2 = PATH_POINTS[i]
-		var b: Vector2 = PATH_POINTS[i + 1]
-		draw_line(a, b, Color(0.42, 0.34, 0.24), 46.0)
-	for i in range(PATH_POINTS.size() - 1):
-		draw_line(PATH_POINTS[i], PATH_POINTS[i + 1], Color(0.55, 0.47, 0.34), 3.0)
-	draw_circle(PATH_POINTS[0], 24.0, Color(0.05, 0.05, 0.08))
-	draw_arc(PATH_POINTS[0], 24.0, 0, TAU, 20, Color(0.3, 0.28, 0.24), 3.0)
-	var house := Rect2(1150, 580, 180, 90)
-	draw_rect(house, Color(0.4, 0.3, 0.2))
+	# 三个老鼠洞口（下方）
+	for hp in HOLE_POS:
+		draw_circle(hp, 26.0, Color(0.05, 0.05, 0.08))
+		draw_arc(hp, 26.0, 0, TAU, 20, Color(0.3, 0.28, 0.24), 3.0)
+	# 猫咖基地（上方中央）：小屋 + 门前光区
+	var door := CAFE_DOOR
+	draw_rect(Rect2(door.x - 90, door.y - 190, 180, 140), Color(0.4, 0.3, 0.2))
 	draw_colored_polygon(PackedVector2Array([
-		Vector2(1140, 585), Vector2(1390, 585), Vector2(1265, 520),
+		Vector2(door.x - 100, door.y - 185), Vector2(door.x + 100, door.y - 185), Vector2(door.x, door.y - 250),
 	]), Color(0.52, 0.3, 0.22))
-	draw_rect(Rect2(1195, 610, 28, 28), Color(1.0, 0.85, 0.4))
-	draw_rect(Rect2(1280, 610, 28, 28), Color(1.0, 0.85, 0.4))
+	draw_rect(Rect2(door.x - 60, door.y - 150, 28, 28), Color(1.0, 0.85, 0.4))
+	draw_rect(Rect2(door.x + 32, door.y - 150, 28, 28), Color(1.0, 0.85, 0.4))
+	draw_arc(door, 46.0, 0, TAU, 24, Color(1.0, 0.85, 0.4, 0.5 + 0.3 * sin(Time.get_ticks_msec() / 400.0)), 3.0)
+	draw_circle(door, 40.0, Color(0.5, 0.42, 0.3, 0.35))

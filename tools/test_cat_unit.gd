@@ -26,8 +26,8 @@ func _init() -> void:
 	var m3: String = cu.attack_mode()
 	cu.setup(null, "huzi", Vector2.ZERO)
 	var m4: String = cu.attack_mode()
-	if [m1, m2, m3, m4] == ["single", "aoe", "aura", "single"]:
-		print("[OK] 攻击模式 大橘single/夜瞳aoe/云朵aura/新猫默认single")
+	if [m1, m2, m3, m4] == ["melee", "ranged", "heal", "melee"]:
+		print("[OK] 攻击模式 v0.8 职业化：大橘近战/夜瞳远程/云朵治疗/虎子近战")
 	else:
 		fails += 1
 		print("[FAIL] 攻击模式 %s" % [m1, m2, m3, m4])
