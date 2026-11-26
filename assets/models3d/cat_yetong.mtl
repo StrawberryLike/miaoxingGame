@@ -1,0 +1,32 @@
+newmtl body_mat
+Kd 0.2000 0.2000 0.2600
+newmtl belly_mat
+Kd 0.3500 0.3400 0.4200
+newmtl body_mat
+Kd 0.2000 0.2000 0.2600
+newmtl ear_mat
+Kd 0.2000 0.2000 0.2600
+newmtl ear_mat
+Kd 0.2000 0.2000 0.2600
+newmtl eye_mat
+Kd 0.7100 0.5500 1.0000
+newmtl eye_mat
+Kd 0.7100 0.5500 1.0000
+newmtl nose_mat
+Kd 0.4500 0.4000 0.5500
+newmtl body_mat
+Kd 0.2000 0.2000 0.2600
+newmtl body_mat
+Kd 0.2000 0.2000 0.2600
+newmtl body_mat
+Kd 0.2000 0.2000 0.2600
+newmtl body_mat
+Kd 0.2000 0.2000 0.2600
+newmtl body_mat
+Kd 0.2000 0.2000 0.2600
+newmtl body_mat
+Kd 0.2000 0.2000 0.2600
+newmtl body_mat
+Kd 0.2000 0.2000 0.2600
+newmtl body_mat
+Kd 0.2000 0.2000 0.2600
