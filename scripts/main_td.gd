@@ -108,6 +108,9 @@ var _bond_effects: Dictionary = {}
 var _bond_active: Array = []
 
 # HUD
+var skill_btns: Array[Button] = []     # v0.9 底部技能圆头像按钮（点击=放技能）
+var skill_cds: Array[ProgressBar] = [] # 按钮下冷却条
+var _banner_t: float = 0.0             # 波次横幅弹跳动画剩余时间
 var _font: SystemFont
 var wave_lbl: Label
 var fish_lbl: Label
@@ -307,6 +310,40 @@ func _build_hud() -> void:
 	bond_lbl.size = Vector2(400, 60)
 	bond_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	skill_lbl = _mk_label(Vector2(20, 690), "", 16, Color(0.75, 0.85, 1.0))
+	# v0.9 底部技能圆头像按钮（最多 8 只猫，点击=放大招，冷却条在按钮下方）
+	for i in 8:
+		var b := Button.new()
+		b.position = Vector2(44 + i * 74, 644)
+		b.size = Vector2(56, 56)
+		b.flat = true
+		b.expand_icon = true
+		var bsb := StyleBoxFlat.new()
+		bsb.bg_color = Color(0.13, 0.14, 0.2, 0.85)
+		bsb.border_color = Color(0.75, 0.65, 0.4, 0.9)
+		bsb.set_border_width_all(2)
+		bsb.set_corner_radius_all(28)
+		b.add_theme_stylebox_override("normal", bsb)
+		b.add_theme_stylebox_override("hover", bsb)
+		b.add_theme_stylebox_override("pressed", bsb)
+		b.pressed.connect(_on_skill.bind(i))
+		hud_layer.add_child(b)
+		skill_btns.append(b)
+		var pb := ProgressBar.new()
+		pb.position = Vector2(46 + i * 74, 702)
+		pb.size = Vector2(52, 4)
+		pb.min_value = 0.0
+		pb.max_value = 1.0
+		pb.show_percentage = false
+		var psb := StyleBoxFlat.new()
+		psb.bg_color = Color(0.05, 0.05, 0.1, 0.9)
+		psb.set_corner_radius_all(2)
+		var psbf := StyleBoxFlat.new()
+		psbf.bg_color = Color(1.0, 0.85, 0.3, 0.95)
+		psbf.set_corner_radius_all(2)
+		pb.add_theme_stylebox_override("background", psb)
+		pb.add_theme_stylebox_override("fill", psbf)
+		hud_layer.add_child(pb)
+		skill_cds.append(pb)
 	intro_lbl = _mk_label(Vector2(390, 230), "", 30, Color(1.0, 0.95, 0.8))
 	intro_lbl.size = Vector2(500, 200)
 	intro_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -598,6 +635,7 @@ func wave_config(w: int) -> Dictionary:
 func _start_wave(w: int) -> void:
 	wave = w
 	state = "wave"
+	_banner_t = 0.5  # v0.9 波次横幅弹跳
 	var conf: Dictionary = wave_config(w)
 	_spawn_queue.clear()
 	for i in conf["big_n"]:
@@ -909,6 +947,13 @@ func _process(delta: float) -> void:
 				f2.store_line("state=%s wave=%d enemies=%d queue=%d hearts=%d fish=%d" % [state, wave, enemies.size(), _spawn_queue.size(), hearts, fish])
 				f2.close()
 	_update_drag()
+	# v0.9 波次横幅弹跳动画
+	if _banner_t > 0.0:
+		_banner_t -= delta
+		var bk: float = maxf(_banner_t / 0.5, 0.0)
+		state_lbl.scale = Vector2.ONE * (1.0 + 0.45 * bk)
+	else:
+		state_lbl.scale = Vector2.ONE
 	# v0.9 商店卡牌动画：翻面 + SSR 边框微光
 	if shop_layer != null and shop_layer.visible:
 		for i in 3:
@@ -998,6 +1043,20 @@ func _refresh_hud() -> void:
 		var sk_conf: Dictionary = CAT_DATA_SCRIPT.CATS[roster[i]]
 		sk_parts.append("%d:%s%s" % [i + 1, sk_conf["name"], CAT_DATA_SCRIPT.SKILL_NAMES.get(sk_conf["skill"], "")])
 	skill_lbl.text = "技能键  %s    R 重开" % "  ".join(sk_parts)
+	# v0.9 技能圆头像按钮 + 冷却条（每帧同步）
+	for i in 8:
+		if i < roster.size() and is_instance_valid(cat_units[i]):
+			var cu2: Variant = cat_units[i]
+			var tex2: Texture2D = load("res://assets/sprites/cat_" + roster[i] + ".png") if ResourceLoader.exists("res://assets/sprites/cat_" + roster[i] + ".png") else null
+			skill_btns[i].visible = true
+			skill_btns[i].icon = tex2
+			skill_cds[i].visible = true
+			var cd_k: float = 1.0 - clampf(cu2._skill_timer / maxf(cu2.skill_cd, 0.01), 0.0, 1.0)
+			skill_cds[i].value = cd_k
+			skill_cds[i].modulate = Color(1.0, 1.0, 1.0) if cd_k < 1.0 else Color(1.0, 0.95, 0.55)
+		else:
+			skill_btns[i].visible = false
+			skill_cds[i].visible = false
 	intro_lbl.visible = state == "intro" or state == "prep"
 	if state == "prep":
 		intro_lbl.text = "布防时间：%d 秒\n\n左键拖拽猫咪，摆出你的阵型！\n（治疗猫放中间，近战挡洞口方向）" % int(maxf(prep_timer, 0.0) + 0.99)
