@@ -276,6 +276,8 @@ func _check_clear() -> void:
 
 func on_enemy_killed(e: Variant) -> void:
 	enemies.erase(e)
+	if game_over:
+		return
 	fish += e.fish
 	fx_burst(e.global_position, Color(0.85, 0.3, 0.25), 8)
 	float_text("+%d" % e.fish, e.global_position + Vector2(0, -16), Color(1.0, 0.85, 0.45), 16, 0.6, -40.0)
