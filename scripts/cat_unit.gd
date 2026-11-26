@@ -41,6 +41,8 @@ var item: Dictionary = {}    # 装备（v0.7，每猫 1 件）
 var _bond_effects: Dictionary = {}   # 最近一次羁绊效果（equip 时重算用）
 var _regen_timer: float = 0.0
 var down_until: float = 0.0   # 瘫倒状态（>0 时无行动，到时满血复活）
+var _sprite: Sprite2D = null   # 真猫精灵（v0.7.5，null=几何回退）
+var _sprite_flash: float = 0.0  # 精灵受击/技能闪烁
 
 # 受伤（v0.7 Boss/精英可用）：减伤吃 dmg_reduce_pct
 func take_damage(dmg_in: float) -> void:
@@ -48,6 +50,7 @@ func take_damage(dmg_in: float) -> void:
 		return
 	var reduced: float = dmg_in * (1.0 - _buff_value("dmg_reduce_pct"))
 	hp = maxf(0.0, hp - reduced)
+	_sprite_flash = 0.25
 	if hp <= 0.0:
 		down_until = float(Time.get_ticks_msec()) + 3000.0
 		_flash = 1.0
@@ -60,6 +63,16 @@ func setup(p_main: Variant, p_id: String, spot: Vector2) -> void:
 	conf = load("res://scripts/cat_data.gd").CATS[p_id]
 	global_position = spot
 	_apply_stats()
+	# v0.7.5 真猫精灵：有 PNG 纹理就显示，无纹理回退几何绘制
+	var tex_path: String = "res://assets/sprites/cat_" + p_id + ".png"
+	if ResourceLoader.exists(tex_path):
+		var tex: Texture2D = load(tex_path)
+		_sprite = Sprite2D.new()
+		_sprite.texture = tex
+		_sprite.scale = Vector2(0.42, 0.42)  # 128 画布 → 约 54px 显示
+		_sprite.position = Vector2(0, -6.0)  # 微上移，让视觉重心与原几何猫对齐
+		add_child(_sprite)
+	_sprite_flash = 0.0
 
 func _apply_stats() -> void:
 	var mult: float = load("res://scripts/shop_logic.gd").star_mult(star)
@@ -335,6 +348,16 @@ func _process(delta: float) -> void:
 					if is_instance_valid(e) and e.has_method("take_hit"):
 						if global_position.distance_to(e.global_position) <= atk_range + 20.0:
 							e.take_hit(dmg)
+	# 精灵朝向与闪烁（v0.7.5）
+	if _sprite != null:
+		_sprite.flip_h = facing.x < 0.0
+		var mod_col: Color = Color.WHITE
+		if down_until > 0.0:
+			mod_col = Color(0.45, 0.45, 0.45)
+		elif _sprite_flash > 0.0:
+			_sprite_flash -= delta
+			mod_col = Color(1.6, 1.6, 1.6)
+		_sprite.modulate = mod_col
 	queue_redraw()
 
 func _cat_color() -> Color:
@@ -360,6 +383,11 @@ func _draw() -> void:
 	else:
 		ring_col = Color(0.95, 0.85, 0.6, 0.10)
 	draw_arc(Vector2.ZERO, atk_range, 0, TAU, 48, ring_col, 2.0)
+	# 有真猫精灵：不画几何身体（v0.7.5）
+	if _sprite != null:
+		for i in range(star):
+			draw_circle(Vector2(-24.0 + i * 10.0, -34.0), 3.0, Color(1.0, 0.9, 0.4))
+		return
 	# 猫身体
 	var perp: Vector2 = Vector2(-facing.y, facing.x)
 	draw_line(Vector2.ZERO, -facing * 26.0 + perp * 8.0, col, 5.0)
