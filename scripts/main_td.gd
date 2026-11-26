@@ -269,6 +269,10 @@ func _ready() -> void:
 		_open_cafe()
 	elif shot_ui == "tech":
 		_open_tech()
+	elif shot_ui == "reroll":
+		_open_reroll()
+	elif shot_ui == "awaken":
+		_open_awaken()
 	# WARP_WAVE 测试后门：直接跳到第 N 波（跳过 intro 与前置波次，配 SHOT_AT 短时截图用）
 	var warp_w: int = OS.get_environment("WARP_WAVE").to_int()
 	_spam_spawn = OS.get_environment("SPAM") != ""
