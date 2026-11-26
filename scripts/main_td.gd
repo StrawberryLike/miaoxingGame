@@ -43,6 +43,7 @@ const BOND_SCRIPT := preload("res://scripts/bond.gd")
 const ITEM_SCRIPT := preload("res://scripts/item_data.gd")
 var _item_rng := RandomNumberGenerator.new()
 var _dawn_now: float = 0.0   # Boss 死后天色瞬间黎明（>0 时 _draw 用全亮）
+var _spam_spawn: bool = false  # SPAM 测试后门：出兵加速
 
 var world: Node2D
 var enemy_layer: Node2D
@@ -152,6 +153,12 @@ func _ready() -> void:
 	_auto_mode = OS.get_environment("AUTO_MODE")
 	_shot_at = OS.get_environment("SHOT_AT").to_float()
 	_perf_t = OS.get_environment("PERF_TEST").to_float()
+	# WARP_WAVE 测试后门：直接跳到第 N 波（跳过 intro 与前置波次，配 SHOT_AT 短时截图用）
+	var warp_w: int = OS.get_environment("WARP_WAVE").to_int()
+	_spam_spawn = OS.get_environment("SPAM") != ""
+	if warp_w > 0:
+		fish += 30 * warp_w
+		_start_wave(warp_w)
 
 # ---------- 阵容与羁绊 ----------
 
@@ -702,10 +709,13 @@ func _process(delta: float) -> void:
 		if _shot_at <= 0.0:
 			await RenderingServer.frame_post_draw
 			var img: Image = get_viewport().get_texture().get_image()
+			print("[SHOT] img=%s empty=%s" % [img.get_size(), img.is_empty()])
 			var dir_name: String = "res://screenshots"
-			if not DirAccess.dir_exists_absolute(ProjectSettings.globalize_path(dir_name)):
-				DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dir_name))
-			img.save_png(dir_name + "/shot.png")
+			var abs_dir: String = ProjectSettings.globalize_path(dir_name)
+			if not DirAccess.dir_exists_absolute(abs_dir):
+				DirAccess.make_dir_recursive_absolute(abs_dir)
+			var err: Error = img.save_png(abs_dir + "/shot.png")
+			print("[SHOT] saved err=%d path=%s" % [err, abs_dir + "/shot.png"])
 			get_tree().quit()
 			return
 	if _perf_t > 0.0:
@@ -734,7 +744,8 @@ func _process(delta: float) -> void:
 					_spawn_timer -= delta
 					if _spawn_timer <= 0.0:
 						_spawn_one()
-						_spawn_timer = wave_config(wave)["interval"]
+						# SPAM 测试后门：加速出兵（配 WARP_WAVE+SHOT_AT 短时截 Boss 画面）
+						_spawn_timer = wave_config(wave)["interval"] * (0.15 if _spam_spawn else 1.0)
 				_check_clear()
 			"shop":
 				pass  # 商店期无限时，等玩家点开始
