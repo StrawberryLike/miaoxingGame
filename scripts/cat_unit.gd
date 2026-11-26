@@ -43,6 +43,8 @@ var _regen_timer: float = 0.0
 var down_until: float = 0.0   # 瘫倒状态（>0 时无行动，到时满血复活）
 var _sprite: Sprite2D = null   # 真猫精灵（v0.7.5，null=几何回退）
 var _sprite_flash: float = 0.0  # 精灵受击/技能闪烁
+var _lunge: float = 0.0  # 挥爪前倾计时（近战表现）
+var _lunge_dir: Vector2 = Vector2.RIGHT
 
 # 受伤（v0.7 Boss/精英可用）：减伤吃 dmg_reduce_pct
 func take_damage(dmg_in: float) -> void:
@@ -132,7 +134,7 @@ func _buff_crit() -> float:
 	return _buff_value("crit")
 
 func _do_attack(dmg_mult: float = 1.0) -> void:
-	# 单次攻击（供技能直接调用）：带暴击判定
+	# 近战表现（画面反馈⑤：去弹幕感，改扑咬）——直接命中+挥爪特效，无弹体
 	var t: Variant = _find_target()
 	if not is_instance_valid(t):
 		return
@@ -140,13 +142,13 @@ func _do_attack(dmg_mult: float = 1.0) -> void:
 	var crit_roll: float = crit_base + _buff_crit()
 	var is_crit: bool = randf() < crit_roll
 	var dealt: float = dmg * dmg_mult * (2.0 if is_crit else 1.0)
-	var p: Variant = preload("res://scripts/projectile.gd").new()
-	p.global_position = global_position + facing * 24.0
-	main.bullet_layer.add_child(p)
-	p.setup(main, t, dealt, 480.0)
+	t.take_hit(dealt)
+	_lunge = 0.15
+	_lunge_dir = facing
+	main.fx_burst(global_position + facing * 34.0, Color(1.0, 1.0, 0.92), 5)
 	if is_crit:
 		main.float_text("暴击!", t.global_position, Color(1.0, 0.85, 0.2), 14)
-	main.sfx_play("shoot")
+	main.sfx_play("swipe")
 
 func attack_mode() -> String:
 	return ATTACK_MODE.get(cat_id, "single")
@@ -358,6 +360,16 @@ func _process(delta: float) -> void:
 			_sprite_flash -= delta
 			mod_col = Color(1.6, 1.6, 1.6)
 		_sprite.modulate = mod_col
+		# 挥爪前倾：朝目标方向小幅突进后回位
+		var lunge_off: Vector2 = Vector2(0, -6.0)
+		if _lunge > 0.0:
+			_lunge -= delta
+			var k: float = _lunge / 0.15
+			lunge_off.x = _lunge_dir.x * 6.0 * k
+			lunge_off.y = -6.0 - 2.0 * (1.0 - absf(k - 0.5) * 2.0)
+		_sprite.position = lunge_off
+	else:
+		_lunge = 0.0
 	queue_redraw()
 
 func _cat_color() -> Color:
@@ -381,8 +393,13 @@ func _draw() -> void:
 	elif attack_mode() == "aoe":
 		ring_col = Color(0.55, 0.45, 0.85, 0.12 + _flash * 0.6)
 	else:
-		ring_col = Color(0.95, 0.85, 0.6, 0.10)
+		ring_col = Color(0.95, 0.85, 0.6, 0.06)
 	draw_arc(Vector2.ZERO, atk_range, 0, TAU, 48, ring_col, 2.0)
+	# 挥爪弧线（近战特效）
+	if _lunge > 0.0:
+		var k: float = _lunge / 0.15
+		var ang: float = facing.angle()
+		draw_arc(Vector2.ZERO, 40.0, ang - 0.9, ang + 0.9, 10, Color(1.0, 1.0, 0.95, 0.75 * k), 4.0)
 	# 有真猫精灵：不画几何身体（v0.7.5）
 	if _sprite != null:
 		for i in range(star):

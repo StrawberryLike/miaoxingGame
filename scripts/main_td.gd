@@ -146,6 +146,7 @@ func _ready() -> void:
 	if ResourceLoader.exists("res://assets/sprites/bg_grass.png"):
 		_bg_grass = Sprite2D.new()
 		_bg_grass.texture = load("res://assets/sprites/bg_grass.png")
+		_bg_grass.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 		_bg_grass.position = Vector2(640, 360)
 		_bg_grass.z_index = -10
 		world.add_child(_bg_grass)
@@ -290,7 +291,7 @@ func _build_hud() -> void:
 	intro_lbl.size = Vector2(500, 200)
 	intro_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	intro_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	intro_lbl.text = "老鼠夜袭猫咖！\n\n波间商店抽猫 · 凑羁绊 · 升星\n\n按 1-8 放大招（对应招募顺序）"
+	intro_lbl.text = "老鼠夜袭猫咖！守住 15 波！\n\n三只猫自动扑咬老鼠，你负责指挥\n\n波间商店：抽猫 · 升星 · 扩容\n按 1-8 放大招（对应招募顺序）"
 	result_lbl = _mk_label(Vector2(440, 300), "", 44, Color(1, 1, 1))
 	result_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	result_lbl.visible = false
@@ -795,14 +796,14 @@ func _process(delta: float) -> void:
 	_update_scene_tint()
 	_refresh_hud()
 
-# 夜色→黎明：AI 场景精灵随天色染色（草地由 _draw 半透明覆盖层处理）
+# 夜色→黎明：仅草地覆盖层渐变；小屋/洞口不再染色（保持亮堂，见设计参考笔记画面反馈④）
 func _update_scene_tint() -> void:
 	var t: float = clampf((wave - 1.0) / TOTAL_WAVES, 0.0, 1.0)
 	if state == "wave":
 		t = clampf((wave - 0.5) / TOTAL_WAVES, 0.0, 1.0)
 	if _dawn_now > 0.0:
 		t = 1.0
-	var tint: Color = NIGHT_COLOR.lerp(DAWN_COLOR, t)
+	var tint: Color = Color.WHITE.lerp(Color(0.9, 0.94, 1.0), 0.0)  # 小屋/洞口常亮
 	if _bg_house != null:
 		_bg_house.modulate = tint
 	if _bg_hole != null:
@@ -816,9 +817,9 @@ func _refresh_hud() -> void:
 		"intro":
 			state_lbl.text = "老鼠快来了，猫咪们各就各位！"
 		"wave":
-			state_lbl.text = "第 %d 波进攻中！" % wave
+			state_lbl.text = "第 %d 波进攻中！守住猫咖，漏鼠会扣心" % wave
 		"shop":
-			state_lbl.text = "波间休整：抽猫 · 凑羁绊 · 升星"
+			state_lbl.text = "波间休整：抽猫 · 升星 · 凑羁绊"
 		"over":
 			state_lbl.text = ""
 	# 阵容栏
@@ -847,8 +848,8 @@ func _draw() -> void:
 		t = 1.0  # Boss 已倒：瞬间黎明
 	var bg: Color = NIGHT_COLOR.lerp(DAWN_COLOR, t)
 	if _bg_grass != null:
-		# AI 草地背景：半透明夜色覆盖层（深夜重、黎明轻）
-		draw_rect(Rect2(0, 0, 1280, 720), Color(bg.r, bg.g, bg.b, 0.55 - 0.30 * t))
+		# AI 草地背景：极淡夜色覆盖层（深夜 0.18 → 黎明 0.04，保持画面通透）
+		draw_rect(Rect2(0, 0, 1280, 720), Color(bg.r, bg.g, bg.b, 0.18 - 0.14 * t))
 		# 小路（画在 AI 草地上）
 		for i in range(PATH_POINTS.size() - 1):
 			var a: Vector2 = PATH_POINTS[i]
