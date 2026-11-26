@@ -10,7 +10,7 @@ config_version=5
 
 [application]
 
-config/name="喵星守卫"
+config/name="招财猫咖啡"
 run/main_scene="res://scenes/main_td.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 
