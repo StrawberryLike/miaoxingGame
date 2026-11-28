@@ -1,3 +1,6 @@
 .godot/
 debug.log
 screenshots/
+result_ch*.txt
+ch*.log
+godot_appdata/

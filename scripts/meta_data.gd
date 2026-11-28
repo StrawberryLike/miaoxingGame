@@ -36,6 +36,20 @@ static func default_save() -> Dictionary:
 		"games_played": 0,
 		"chapters_unlocked": [1],  # v1.3 已解锁章节（章 1 默认）
 		"chapter": 1,             # v1.3 当前选中章节
+		# v1.4 成就与剧情
+		"achievements": {},       # 已解锁成就 id→true
+		"claimed": {},            # 已领奖 id→true
+		"story_seen": [],         # 已看过开场剧情的章节号
+		"stats": {                # 跨局累计统计（成就进度）
+			"kills": 0, "boss_kills": 0, "games": 0, "wins": 0,
+			"guests": 0, "rerolls": 0, "failures": 0, "skills_used": 0,
+			"adoptions": 0,
+		},
+		"guests_met": [],         # 见过（喜好满足）的客人 id
+		"awakened": [],           # 觉醒过的猫 id
+		"chapters_won": [],       # 通关过的章节号
+		"team_streak": 0,         # 连续同阵容局数
+		"last_roster": [],        # 上局首发阵容
 	}
 
 

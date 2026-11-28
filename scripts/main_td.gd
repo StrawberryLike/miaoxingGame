@@ -46,6 +46,7 @@ const ITEM_SCRIPT := preload("res://scripts/item_data.gd")
 const METADATA_SCRIPT := preload("res://scripts/meta_data.gd")  # v0.8 局外猫咖 meta
 const TECH_SCRIPT := preload("res://scripts/tech_data.gd")  # v1.1 猫铃铛科技树
 const CHAPTER_SCRIPT := preload("res://scripts/chapter_data.gd")  # v1.3 章节数据层
+const ACHIEVE_SCRIPT := preload("res://scripts/achieve_data.gd")  # v1.4 成就与剧情数据层
 var _item_rng := RandomNumberGenerator.new()
 var _dawn_now: float = 0.0   # Boss 死后天色瞬间黎明（>0 时 _draw 用全亮）
 var _spam_spawn: bool = false  # SPAM 测试后门：出兵加速
@@ -174,6 +175,24 @@ var result_sub: Label
 var result_btn: Button
 var kills: int = 0  # v0.9 本局击杀（结算统计）
 
+# ── v1.4 成就/剧情状态 ──
+var _run_stats: Dictionary = {}      # 本局统计（结算时汇总进存档）
+var _combo: int = 0                  # 连杀计数（1.5s 窗口）
+var _combo_t: float = 0.0            # 连杀窗口剩余时间
+var _combo10_done: bool = false      # 本局已触发过 10 连杀
+var story_layer: CanvasLayer         # 章节开场漫画层
+var _story_ch: int = 0               # 播放中的章节
+var _story_idx: int = 0              # 当前格（0-2）
+var _story_tex: TextureRect          # 格图（无图时隐藏）
+var _story_bg: TextureRect           # 漫画底（章背景 dim）
+var _story_lbl: Label                # 台词大字
+var _story_dlg: Label                # 底部对话框
+var achieve_layer: CanvasLayer       # 成就墙层
+var _ach_tab: String = "battle"      # 当前分类 tab
+var _ach_rows: Array = []            # 每行 [Label, Label, Button, id]
+var _ach_title: Label                # 标题（含存款）
+var _ach_reward_lbl: Label           # 一键领奖总额提示
+
 func _ready() -> void:
 	randomize()
 	_shop_rng.seed = randi()
@@ -186,6 +205,7 @@ func _ready() -> void:
 	_font.font_names = PackedStringArray(["Microsoft YaHei", "SimHei", "Noto Sans CJK SC", "Arial"])
 	# v0.8 局外猫咖 meta：读档 + 设施 buff
 	_save = METADATA_SCRIPT.load_save()
+	_reset_run_stats()  # v1.4 本局统计清零
 	_buffs = METADATA_SCRIPT.facility_buffs(_save)
 	_pool = METADATA_SCRIPT.pool(_save)
 	slots_cap = mini(3 + int(_buffs["slots_bonus"]), 8)
@@ -292,6 +312,10 @@ func _ready() -> void:
 	_auto_mode = OS.get_environment("AUTO_MODE")
 	_shot_at = OS.get_environment("SHOT_AT").to_float()
 	_perf_t = OS.get_environment("PERF_TEST").to_float()
+	# SPEED 测试后门：整体加速（配 AUTO_MODE 完整局回归用，正常游玩零影响）
+	var speed: float = OS.get_environment("SPEED").to_float()
+	if speed > 0.0:
+		Engine.time_scale = speed
 	# SHOT_UI 测试后门：book/cafe 直接打开对应 UI（配 SHOT_AT 截图用，正常游玩零影响）
 	var shot_ui: String = OS.get_environment("SHOT_UI")
 	if shot_ui == "book":
@@ -304,6 +328,13 @@ func _ready() -> void:
 		_open_reroll()
 	elif shot_ui == "awaken":
 		_open_awaken()
+	elif shot_ui == "achieve":
+		_open_achieve()
+	elif shot_ui == "story":
+		state = "story"
+		_story_idx = 0
+		_story_ch = _chapter_id
+		_build_story()
 	elif shot_ui == "chapters":
 		_open_chapters()
 	# WARP_WAVE 测试后门：直接跳到第 N 波（跳过 intro 与前置波次，配 SHOT_AT 短时截图用）
@@ -579,13 +610,15 @@ func _build_menu() -> void:
 	sub.add_theme_color_override("font_color", Color(0.95, 0.9, 0.75))
 	sub.text = "招募猫咪军团，守住猫咖的 15 个夜晚"
 	menu_layer.add_child(sub)
-	# 三按钮（v0.8 激活图鉴/猫咖）
-	var start_b := _mk_menu_btn(Vector2(490, 330), "开始守夜")
+	# 四按钮（v1.4 激活成就墙）
+	var start_b := _mk_menu_btn(Vector2(490, 316), "开始守夜")
 	start_b.pressed.connect(_open_chapters)  # v1.3：先选章节
-	var dex_b := _mk_menu_btn(Vector2(490, 410), "猫咪图鉴")
+	var dex_b := _mk_menu_btn(Vector2(490, 386), "猫咪图鉴")
 	dex_b.pressed.connect(_open_book)
-	var cafe_b := _mk_menu_btn(Vector2(490, 490), "经营猫咖")
+	var cafe_b := _mk_menu_btn(Vector2(490, 456), "经营猫咖")
 	cafe_b.pressed.connect(_open_cafe)
+	var ach_b := _mk_menu_btn(Vector2(490, 526), "🎖 成就")
+	ach_b.pressed.connect(_open_achieve)
 	var ver := Label.new()
 	ver.position = Vector2(0, 690)
 	ver.size = Vector2(1280, 20)
@@ -593,7 +626,7 @@ func _build_menu() -> void:
 	ver.add_theme_font_override("font", _font)
 	ver.add_theme_font_size_override("font_size", 13)
 	ver.add_theme_color_override("font_color", Color(0.7, 0.7, 0.7))
-	ver.text = "v0.8 开发中 · 存款 %d · 已领养 %d 只 · 每局 15 波约 20 分钟" % [_save["money"], _pool.size() - 3]
+	ver.text = "v1.4 开发中 · 存款 %d · 已领养 %d 只 · 每局 15 波约 20 分钟" % [_save["money"], _pool.size() - 3]
 	menu_layer.add_child(ver)
 
 func _mk_menu_btn(pos: Vector2, txt: String) -> Button:
@@ -629,6 +662,15 @@ func _mk_menu_btn(pos: Vector2, txt: String) -> Button:
 func _start_game() -> void:
 	sfx_play("pickup")  # v0.9 菜单按钮点击音
 	menu_layer.visible = false
+	_reset_run_stats()  # v1.4 每局重置本局统计
+	# v1.4 章节开场漫画：该章首次进入时播放（AUTO_MODE 测试跳过）
+	var seen: Array = _save.get("story_seen", [])
+	if not _arr_has_int(seen, _chapter_id) and _auto_mode == "":
+		state = "story"
+		_story_ch = _chapter_id
+		_story_idx = 0
+		_build_story()
+		return
 	state = "intro"
 	intro_timer = 5.0
 	# v1.1 每局重置：铃铛与科技
@@ -643,6 +685,376 @@ func _start_game() -> void:
 	# v1.3 章名显示进 intro
 	if state_lbl != null:
 		state_lbl.text = "第 %s 章 · %s" % ["一二三四"[_chapter_id - 1] if _chapter_id <= 4 else str(_chapter_id), _chapter["name"]]
+
+# ============ v1.4 本局统计 / 剧情漫画 / 成就墙 ============
+
+func _reset_run_stats() -> void:
+	_run_stats = {
+		"win": false, "wave": 0, "hearts": 0, "fish": 0, "kills": 0, "boss_kills": 0,
+		"bells": 0, "skills_used": 0, "skill_damage": 0,
+		"no_hit_waves": 0, "wave_hit": false, "any_down": false,
+		"tech_total": 0, "roster_full": false, "star3_any": false,
+		"combo10": false, "refuse_swaps": 0, "pool_heal": 0.0,
+		"shield_boss_blocked": false, "bought_any": false,
+		"roster_all_n": false, "roster_all_sr": false, "roster_all_ssr": false,
+		"chapter": _chapter_id, "pool_size": _pool.size(),
+		"stars3_count": 0, "has_ssr3": false,
+	}
+	_combo = 0
+	_combo_t = 0.0
+	_combo10_done = false
+
+# 供 cat_unit 技能报告（v1.4 成就统计）
+func report_skill_use() -> void:
+	_run_stats["skills_used"] = int(_run_stats.get("skills_used", 0)) + 1
+
+func report_skill_damage(d: float) -> void:
+	_run_stats["skill_damage"] = int(_run_stats.get("skill_damage", 0)) + int(d)
+
+# 局末刷新池相关统计并返回本局快照副本
+func _collect_run_stats() -> Dictionary:
+	_run_stats["fish"] = fish
+	_run_stats["hearts"] = hearts
+	_run_stats["wave"] = wave
+	_run_stats["kills"] = kills
+	_run_stats["bells"] = bells
+	_run_stats["chapter"] = _chapter_id
+	_run_stats["pool_size"] = _pool.size()
+	_run_stats["has_ssr3"] = _pool.has("yunduo") and _pool.has("shiziwang") and _pool.has("xueshi")
+	_run_stats["stars3_count"] = 0
+	for cid in _save.get("stars", {}):
+		if int(_save["stars"][cid]) >= 3:
+			_run_stats["stars3_count"] = int(_run_stats["stars3_count"]) + 1
+	_run_stats["roster_full"] = roster.size() >= 8
+	if roster.size() >= 3:
+		var all_n: bool = true
+		var all_sr: bool = true
+		var all_ssr: bool = true
+		for cid in roster:
+			var r: String = str(CAT_DATA_SCRIPT.CATS[cid]["rarity"])
+			if r != "N": all_n = false
+			if r != "SR": all_sr = false
+			if r != "SSR": all_ssr = false
+		_run_stats["roster_all_n"] = all_n
+		_run_stats["roster_all_sr"] = all_sr
+		_run_stats["roster_all_ssr"] = all_ssr
+	return _run_stats.duplicate()
+
+# v1.4 数值数组包含检查：存档经 JSON 读回后数字变 float，Array.has(int) 会漏判
+func _arr_has_int(arr: Array, v: int) -> bool:
+	for x in arr:
+		if int(x) == v:
+			return true
+	return false
+
+# 成就解锁结算：跑检测、写入存档、返回新解锁列表
+func _check_achievements() -> Array:
+	var fresh: Array = ACHIEVE_SCRIPT.check_all(_save, _collect_run_stats())
+	for id in fresh:
+		_save["achievements"][id] = true
+	METADATA_SCRIPT.save_game(_save)
+	return fresh
+
+# ── 章节开场漫画（4 章 × 3 格）──
+
+func _build_story() -> void:
+	if story_layer == null:
+		story_layer = CanvasLayer.new()
+		story_layer.layer = 35
+		add_child(story_layer)
+		var dim := ColorRect.new()
+		dim.position = Vector2.ZERO
+		dim.size = Vector2(1280, 720)
+		dim.color = Color(0.02, 0.02, 0.05, 0.96)
+		story_layer.add_child(dim)
+		_story_bg = TextureRect.new()
+		_story_bg.position = Vector2.ZERO
+		_story_bg.size = Vector2(1280, 720)
+		_story_bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		_story_bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		story_layer.add_child(_story_bg)
+		_story_tex = TextureRect.new()
+		_story_tex.position = Vector2.ZERO
+		_story_tex.size = Vector2(1280, 720)
+		_story_tex.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		_story_tex.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		story_layer.add_child(_story_tex)
+		_story_lbl = Label.new()
+		_story_lbl.position = Vector2(90, 210)
+		_story_lbl.size = Vector2(1100, 260)
+		_story_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_story_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		_story_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_story_lbl.add_theme_font_override("font", _font)
+		_story_lbl.add_theme_font_size_override("font_size", 40)
+		_story_lbl.add_theme_color_override("font_color", Color(1.0, 0.95, 0.85))
+		_story_lbl.add_theme_color_override("font_outline_color", Color(0.05, 0.05, 0.1, 0.95))
+		_story_lbl.add_theme_constant_override("outline_size", 8)
+		story_layer.add_child(_story_lbl)
+		var bar := ColorRect.new()
+		bar.position = Vector2(0, 596)
+		bar.size = Vector2(1280, 124)
+		bar.color = Color(0.06, 0.06, 0.1, 0.92)
+		story_layer.add_child(bar)
+		_story_dlg = Label.new()
+		_story_dlg.position = Vector2(80, 610)
+		_story_dlg.size = Vector2(1120, 96)
+		_story_dlg.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_story_dlg.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		_story_dlg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_story_dlg.add_theme_font_override("font", _font)
+		_story_dlg.add_theme_font_size_override("font_size", 24)
+		_story_dlg.add_theme_color_override("font_color", Color(1.0, 0.92, 0.8))
+		story_layer.add_child(_story_dlg)
+	story_layer.visible = true
+	story_layer.show()
+	_story_refresh()
+
+func _story_refresh() -> void:
+	var panels: Array = ACHIEVE_SCRIPT.STORY.get(_story_ch, ACHIEVE_SCRIPT.STORY[1])
+	var p: Dictionary = panels[_story_idx]
+	var img_path: String = "res://assets/story/" + str(p["img"]) + ".png"
+	var has_img: bool = ResourceLoader.exists(img_path)
+	if has_img:
+		_story_tex.texture = load(img_path)
+		_story_tex.visible = true
+		_story_lbl.text = ""
+	else:
+		_story_tex.visible = false
+		_story_lbl.text = str(p["text"])
+	var ch_name: String = str(CHAPTER_SCRIPT.get_chapter(_story_ch)["name"])
+	_story_bg.texture = null
+	var bg_path: String = "res://assets/sprites/" + str(CHAPTER_SCRIPT.get_chapter(_story_ch)["bg"]) + ".png"
+	if ResourceLoader.exists(bg_path):
+		_story_bg.texture = load(bg_path)
+	_story_dlg.text = "第 %s 章 · %s\n%s\n（点击 / 空格 继续 · 第 %d/3 格）" % ["一二三四"[_story_ch - 1] if _story_ch <= 4 else str(_story_ch), ch_name, str(p["text"]), _story_idx + 1]
+
+func _story_next() -> void:
+	_story_idx += 1
+	var panels: Array = ACHIEVE_SCRIPT.STORY.get(_story_ch, ACHIEVE_SCRIPT.STORY[1])
+	if _story_idx >= panels.size():
+		_story_finish()
+		return
+	sfx_play("pickup")
+	_story_refresh()
+
+func _story_finish() -> void:
+	var seen: Array = _save.get("story_seen", [])
+	if not _arr_has_int(seen, _story_ch):
+		seen.append(_story_ch)
+		_save["story_seen"] = seen
+		METADATA_SCRIPT.save_game(_save)
+	if story_layer != null:
+		story_layer.visible = false
+	if _play_review:
+		_play_review = false
+		state = "menu"
+		if menu_layer != null:
+			menu_layer.visible = true
+		return
+	state = "intro"
+	intro_timer = 5.0
+
+# ── 成就墙 UI（主菜单第四按钮）──
+
+func _open_achieve() -> void:
+	sfx_play("pickup")
+	if achieve_layer == null:
+		_build_achieve()
+	_check_achievements()  # 打开时也跑一次检测（捕存档类成就）
+	achieve_layer.visible = true
+	_ach_refresh()
+
+func _close_achieve() -> void:
+	sfx_play("pickup")
+	if achieve_layer != null:
+		achieve_layer.visible = false
+
+func _build_achieve() -> void:
+	achieve_layer = CanvasLayer.new()
+	achieve_layer.layer = 32
+	add_child(achieve_layer)
+	var dim := ColorRect.new()
+	dim.position = Vector2.ZERO
+	dim.size = Vector2(1280, 720)
+	dim.color = Color(0.0, 0.0, 0.0, 0.7)
+	achieve_layer.add_child(dim)
+	var panel := Panel.new()
+	panel.position = Vector2(140, 40)
+	panel.size = Vector2(1000, 640)
+	var psb := StyleBoxFlat.new()
+	psb.bg_color = Color(0.13, 0.11, 0.07, 0.97)
+	psb.border_color = Color(0.85, 0.72, 0.42, 0.9)
+	psb.set_border_width_all(2)
+	psb.set_corner_radius_all(16)
+	panel.add_theme_stylebox_override("panel", psb)
+	achieve_layer.add_child(panel)
+	_ach_title = Label.new()
+	_ach_title.position = Vector2(200, 56)
+	_ach_title.size = Vector2(880, 34)
+	_ach_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_ach_title.add_theme_font_override("font", _font)
+	_ach_title.add_theme_font_size_override("font_size", 26)
+	_ach_title.add_theme_color_override("font_color", Color(1.0, 0.88, 0.5))
+	achieve_layer.add_child(_ach_title)
+	var close := _small_btn(Vector2(1040, 52), "关闭", _close_achieve)
+	achieve_layer.add_child(close)
+	var claim_all := _small_btn(Vector2(170, 52), "一键领奖", _ach_claim_all)
+	achieve_layer.add_child(claim_all)
+	# 三分类 tab
+	var tab_pos := [Vector2(170, 100), Vector2(350, 100), Vector2(530, 100)]
+	for i in ACHIEVE_SCRIPT.CATEGORY_ORDER.size():
+		var cat: String = ACHIEVE_SCRIPT.CATEGORY_ORDER[i]
+		var tb := Button.new()
+		tb.position = tab_pos[i]
+		tb.size = Vector2(160, 36)
+		tb.text = ACHIEVE_SCRIPT.CATEGORY_NAMES[cat]
+		tb.add_theme_font_override("font", _font)
+		tb.add_theme_font_size_override("font_size", 17)
+		tb.pressed.connect(_ach_tab_set.bind(cat))
+		achieve_layer.add_child(tb)
+	# 剧情回看（v1.4）
+	var story_b := _small_btn(Vector2(700, 100), "📖 剧情回看", _open_story_review)
+	achieve_layer.add_child(story_b)
+	_ach_reward_lbl = Label.new()
+	_ach_reward_lbl.position = Vector2(870, 100)
+	_ach_reward_lbl.size = Vector2(240, 36)
+	_ach_reward_lbl.add_theme_font_override("font", _font)
+	_ach_reward_lbl.add_theme_font_size_override("font_size", 15)
+	_ach_reward_lbl.add_theme_color_override("font_color", Color(0.95, 0.85, 0.6))
+	achieve_layer.add_child(_ach_reward_lbl)
+	# 成就行（每分类最多 16 行，每行 30px）
+	for r in 16:
+		var nm := Label.new()
+		nm.position = Vector2(180, 152 + r * 30)
+		nm.size = Vector2(300, 26)
+		nm.add_theme_font_override("font", _font)
+		nm.add_theme_font_size_override("font_size", 15)
+		achieve_layer.add_child(nm)
+		var dc := Label.new()
+		dc.position = Vector2(490, 152 + r * 30)
+		dc.size = Vector2(430, 26)
+		dc.add_theme_font_override("font", _font)
+		dc.add_theme_font_size_override("font_size", 14)
+		achieve_layer.add_child(dc)
+		var b2 := Button.new()
+		b2.position = Vector2(940, 150 + r * 30)
+		b2.size = Vector2(170, 28)
+		b2.add_theme_font_override("font", _font)
+		b2.add_theme_font_size_override("font_size", 14)
+		achieve_layer.add_child(b2)
+		var row_id: String = ""
+		var row_i: int = r
+		b2.pressed.connect(_ach_claim.bind(row_i))
+		_ach_rows.append([nm, dc, b2, ""])
+
+func _ach_tab_set(cat: String) -> void:
+	_ach_tab = cat
+	sfx_play("pickup")
+	_ach_refresh()
+
+func _ach_claim(row_i: int) -> void:
+	if row_i >= _ach_rows.size():
+		return
+	var id: String = str(_ach_rows[row_i][3])
+	if id == "":
+		return
+	var done: Dictionary = _save.get("achievements", {})
+	var claimed: Dictionary = _save.get("claimed", {})
+	if not done.has(id) or claimed.has(id):
+		return
+	var r: int = ACHIEVE_SCRIPT.reward(id)
+	_save["money"] = int(_save["money"]) + r
+	claimed[id] = true
+	_save["claimed"] = claimed
+	METADATA_SCRIPT.save_game(_save)
+	sfx_play("levelup")
+	float_text("🏅 领奖 +%d 存款！" % r, Vector2(640, 240), Color(1.0, 0.88, 0.45), 22, 1.2, -30.0)
+	_ach_refresh()
+
+func _ach_claim_all() -> void:
+	var done: Dictionary = _save.get("achievements", {})
+	var claimed: Dictionary = _save.get("claimed", {})
+	var total: int = 0
+	for id in done.keys():
+		if not claimed.has(id):
+			total += ACHIEVE_SCRIPT.reward(id)
+			claimed[id] = true
+	if total > 0:
+		_save["money"] = int(_save["money"]) + total
+		_save["claimed"] = claimed
+		METADATA_SCRIPT.save_game(_save)
+		sfx_play("levelup")
+		float_text("🏅 一键领奖 +%d 存款！" % total, Vector2(640, 240), Color(1.0, 0.88, 0.45), 24, 1.4, -30.0)
+	_ach_refresh()
+
+func _ach_refresh() -> void:
+	var done: Dictionary = _save.get("achievements", {})
+	var claimed: Dictionary = _save.get("claimed", {})
+	var cat_ids: Array = []
+	for id in ACHIEVE_SCRIPT.ACHIEVES:
+		if str(ACHIEVE_SCRIPT.ACHIEVES[id]["category"]) == _ach_tab:
+			cat_ids.append(id)
+	cat_ids.sort()
+	var n_done: int = 0
+	for id in ACHIEVE_SCRIPT.ACHIEVES:
+		if done.has(id):
+			n_done += 1
+	_ach_title.text = "🎖 成就墙（%d/%d 已解锁）" % [n_done, ACHIEVE_SCRIPT.ACHIEVES.size()]
+	_ach_reward_lbl.text = "存款 %d · 未领奖 %d 个" % [_save["money"], _count_unclaimed()]
+	for r in _ach_rows.size():
+		var row: Array = _ach_rows[r]
+		if r < cat_ids.size():
+			var id: String = str(cat_ids[r])
+			var conf: Dictionary = ACHIEVE_SCRIPT.ACHIEVES[id]
+			var got: bool = done.has(id)
+			var got_claimed: bool = claimed.has(id)
+			row[0].visible = true
+			row[1].visible = true
+			row[2].visible = true
+			row[0].text = "%s %s" % [ACHIEVE_SCRIPT.ICON_DONE if got else ACHIEVE_SCRIPT.ICON_LOCK, conf["name"]]
+			row[0].add_theme_color_override("font_color", Color(1.0, 0.9, 0.55) if got else Color(0.55, 0.55, 0.6))
+			row[1].text = ACHIEVE_SCRIPT.progress_text(id, _save, _run_stats)
+			row[1].add_theme_color_override("font_color", Color(0.9, 0.9, 0.9) if got else Color(0.6, 0.6, 0.62))
+			row[3] = id
+			if got and not got_claimed:
+				row[2].text = "领奖 +%d" % ACHIEVE_SCRIPT.reward(id)
+				row[2].disabled = false
+			elif got:
+				row[2].text = "已领"
+				row[2].disabled = true
+			else:
+				row[2].text = "未解锁"
+				row[2].disabled = true
+		else:
+			row[0].visible = false
+			row[1].visible = false
+			row[2].visible = false
+			row[3] = ""
+
+func _count_unclaimed() -> int:
+	var done: Dictionary = _save.get("achievements", {})
+	var claimed: Dictionary = _save.get("claimed", {})
+	var n: int = 0
+	for id in done.keys():
+		if not claimed.has(id):
+			n += 1
+	return n
+
+# 剧情回看：已看过的章节可重播
+func _open_story_review() -> void:
+	sfx_play("pickup")
+	achieve_layer.visible = false
+	var seen: Array = _save.get("story_seen", [])
+	_story_ch = _chapter_id
+	if not _arr_has_int(seen, _chapter_id) and seen.size() > 0:
+		_story_ch = int(seen[0])
+	_story_idx = 0
+	state = "story"
+	_build_story()
+	_play_review = true
+
+var _play_review: bool = false  # 回看模式：结束后回主菜单而非开战
 
 # ============ v1.3 章节选择面板 ============
 
@@ -684,7 +1096,7 @@ func _build_chapters() -> void:
 	var unlocked: Array = _save.get("chapters_unlocked", [1])
 	for i in CHAPTER_SCRIPT.chapter_count():
 		var ch: Dictionary = CHAPTER_SCRIPT.get_chapter(i + 1)
-		var locked: bool = not unlocked.has(i + 1)
+		var locked: bool = not _arr_has_int(unlocked, i + 1)
 		var card := Panel.new()
 		card.position = Vector2(230 + i * 215, 240)
 		card.size = Vector2(185, 190)
@@ -998,6 +1410,7 @@ func _on_adopt(cat_id: String) -> void:
 	var r: Dictionary = METADATA_SCRIPT.try_adopt(_save, cat_id, CAT_DATA_SCRIPT.CATS)
 	if r["ok"]:
 		_pool = METADATA_SCRIPT.pool(_save)
+		_save["stats"]["adoptions"] = int(_save["stats"].get("adoptions", 0)) + 1  # v1.4 成就统计
 		METADATA_SCRIPT.save_game(_save)
 		_refresh_cafe_ui()
 		float_text("领养成功！%s 加入图鉴池" % CAT_DATA_SCRIPT.CATS[cat_id]["name"], Vector2(640, 200), Color(1.0, 0.9, 0.4), 20, 1.2, -30.0)
@@ -1277,6 +1690,11 @@ func _on_tech_press(id: String) -> void:
 		return
 	bells -= c
 	_tech_levels[id] = lv + 1
+	# v1.4 成就：科技总等级（全满=11）
+	var tt: int = 0
+	for tid in _tech_levels:
+		tt += int(_tech_levels[tid])
+	_run_stats["tech_total"] = tt
 	# 汇总效果
 	_tech_effects = {}
 	for tid in TECH_SCRIPT.TECH_ORDER:
@@ -1386,6 +1804,8 @@ func _on_reroll(i: int) -> void:
 	if cu.item.is_empty() or int(_save.get("money", 0)) < ITEM_SCRIPT.REROLL_COST:
 		return
 	_save["money"] = int(_save["money"]) - ITEM_SCRIPT.REROLL_COST
+	_save["stats"]["rerolls"] = int(_save["stats"].get("rerolls", 0)) + 1  # v1.4 成就统计
+	METADATA_SCRIPT.save_game(_save)
 	cu.item["suffixes"] = ITEM_SCRIPT.reroll_suffixes(_item_rng, cu.item)
 	cu.equip(cu.item)  # 触发重算
 	_recompute_bonds()
@@ -1513,6 +1933,12 @@ func _on_awaken(i: int, branch: String) -> void:
 	if awaken_lbl != null:
 		awaken_lbl.text = "觉醒石 %d" % awaken_stones
 	cu.do_awaken(branch)
+	# v1.4 成就：觉醒过的猫记入存档
+	var aw: Array = _save.get("awakened", [])
+	if not aw.has(cu.cat_id):
+		aw.append(cu.cat_id)
+		_save["awakened"] = aw
+		METADATA_SCRIPT.save_game(_save)
 	var d: Dictionary = load("res://scripts/cat_data.gd").AWAKEN_DESC[cu.cat_id][branch]
 	# 名牌加觉醒标记
 	var nl: Variant = cu.get_meta("name_lbl")
@@ -1623,6 +2049,9 @@ func _buy_slot(i: int) -> void:
 			return
 		fish -= cost
 		cu.star_up()
+		_run_stats["bought_any"] = true  # v1.4 成就
+		if cu.star >= SHOP_SCRIPT.STAR_MAX:
+			_run_stats["star3_any"] = true  # v1.4 成就：任意猫升到 3 星
 		float_text("%s 升星！★%d" % [conf["name"], cu.star], cu.global_position + Vector2(0, -50), Color(1.0, 0.9, 0.4), 18, 0.8, -40.0)
 		fx_burst(cu.global_position, Color(1.0, 0.9, 0.5), 10)
 		sfx_play("pickup")
@@ -1634,6 +2063,7 @@ func _buy_slot(i: int) -> void:
 			return
 		fish -= cost
 		_add_cat_to_roster(id)
+		_run_stats["bought_any"] = true  # v1.4 成就：本局买过猫
 		float_text("%s 加入猫咖！" % conf["name"], Vector2(640, 330), Color(1.0, 0.9, 0.4), 20, 1.0, -40.0)
 		fx_burst(default_spots[roster.size() - 1], Color(1.0, 0.9, 0.5), 12)
 		sfx_play("pickup")
@@ -1717,6 +2147,7 @@ func _do_swap(j: int) -> void:
 		_close_swap()
 		return
 	fish -= cost
+	_run_stats["bought_any"] = true  # v1.4 成就：本局买过猫
 	var home: Vector2 = cu.home if is_instance_valid(cu) else default_spots[j]
 	# 下场旧猫
 	if is_instance_valid(cu):
@@ -1733,9 +2164,12 @@ func _do_swap(j: int) -> void:
 	_shop_update_ui()
 	float_text("%s 下场，%s 入队！" % [CAT_DATA_SCRIPT.CATS[out_id]["name"], conf_new["name"]], Vector2(640, 330), Color(1.0, 0.9, 0.4), 20, 1.0, -40.0)
 	sfx_play("pickup")
+	_pending_buy_id = ""  # v1.4 先清 pending 再关面板（关闭计数不误伤）
 	_close_swap()
 
 func _close_swap() -> void:
+	if _pending_buy_id != "":
+		_run_stats["refuse_swaps"] = int(_run_stats.get("refuse_swaps", 0)) + 1  # v1.4 成就：拒绝换猫
 	if swap_layer != null:
 		swap_layer.visible = false
 	_pending_buy_id = ""
@@ -1808,6 +2242,7 @@ func wave_config(w: int) -> Dictionary:
 func _start_wave(w: int) -> void:
 	wave = w
 	state = "wave"
+	_run_stats["wave_hit"] = false  # v1.4 成就：新波重置漏鼠标记
 	_banner_t = 0.5  # v0.9 波次横幅弹跳
 	var conf: Dictionary = wave_config(w)
 	_spawn_queue.clear()
@@ -1879,6 +2314,9 @@ func _spawn_one(force_kind: int = -1, p_wave: int = -1) -> void:
 
 func _wave_clear() -> void:
 	fish += 5 * wave
+	# v1.4 成就：本波没漏鼠 → 无伤波计数
+	if not bool(_run_stats.get("wave_hit", false)) and enemies.is_empty():
+		_run_stats["no_hit_waves"] = int(_run_stats.get("no_hit_waves", 0)) + 1
 	float_text("波次奖励 +%d 鱼干" % (5 * wave), Vector2(640, 200), Color(1.0, 0.85, 0.45), 22, 1.2, -30.0)
 	sfx_play("levelup")
 	if wave >= int(_chapter["waves"]):
@@ -1898,6 +2336,19 @@ func on_enemy_killed(e: Variant) -> void:
 	if game_over:
 		return
 	kills += 1  # v0.9 结算统计
+	# v1.4 连杀统计（1.5s 窗口）：10 连杀触发成就飘字
+	if _combo_t > 0.0:
+		_combo += 1
+	else:
+		_combo = 1
+	_combo_t = 1.5
+	if _combo >= 10 and not _combo10_done:
+		_combo10_done = true
+		_run_stats["combo10"] = true
+		float_text("10 连杀！", Vector2(640, 180), Color(1.0, 0.65, 0.25), 26, 1.2, -30.0)
+	# v1.4 Boss 击杀累计
+	if e.kind == 6:
+		_run_stats["boss_kills"] = int(_run_stats.get("boss_kills", 0)) + 1
 	# v1.2 招财词条：全队 fish_pct 与设施鱼池叠加
 	var fgain: int = int(round(e.fish * (1.0 + float(_buffs["fish_pct"]) + _suffix_total("fish_pct"))))
 	fish += fgain
@@ -1974,11 +2425,16 @@ func on_enemy_reached(e: Variant) -> void:
 	if game_over:
 		return
 	enemies.erase(e)
+	_run_stats["wave_hit"] = true  # v1.4 成就：本波漏过鼠
 	var now_ms: float = float(Time.get_ticks_msec())
 	if now_ms < shield_until and shield_charges > 0:
 		shield_charges -= 1
+		if e.kind == 6:
+			_run_stats["shield_boss_blocked"] = true  # v1.4 成就：护盾挡 Boss
+			float_text("护盾挡下 Boss 一击！", e.global_position + Vector2(0, -20), Color(0.6, 0.8, 1.0), 22, 1.0, -45.0)
+		else:
+			float_text("护盾挡下！", e.global_position + Vector2(0, -20), Color(0.6, 0.8, 1.0), 20, 0.8, -45.0)
 		fx_burst(e.global_position, Color(0.55, 0.75, 1.0), 14)
-		float_text("护盾挡下！", e.global_position + Vector2(0, -20), Color(0.6, 0.8, 1.0), 20, 0.8, -45.0)
 		sfx_play("pickup")
 		return
 	hearts -= e.heart_cost()
@@ -2070,6 +2526,9 @@ func _end_game(win: bool) -> void:
 		if f != null:
 			f.store_line("win=%s hearts=%d fish=%d wave=%d roster=%s" % [win, hearts, fish, wave, str(roster)])
 			f.close()
+		if OS.get_environment("AUTO_MODE") != "":
+			await get_tree().process_frame
+			get_tree().quit()  # AUTO_MODE 回归：落盘后自动退出
 	result_lbl.visible = true
 	result_sub.visible = true
 	result_btn.visible = true
@@ -2081,13 +2540,42 @@ func _end_game(win: bool) -> void:
 	for cu in cat_units:
 		if is_instance_valid(cu) and cu.star > 0:
 			_save["stars"][cu.cat_id] = maxi(int(_save["stars"].get(cu.cat_id, 0)), cu.star)
+	# v1.4 成就：跨局累计 stats 汇总（check_all 之前写好）
+	var st: Dictionary = _save["stats"]
+	st["kills"] = int(st.get("kills", 0)) + kills
+	st["games"] = int(st.get("games", 0)) + 1
+	st["skills_used"] = int(st.get("skills_used", 0)) + int(_run_stats.get("skills_used", 0))
+	_run_stats["win"] = win
+	if win:
+		st["wins"] = int(st.get("wins", 0)) + 1
+		var cw: Array = _save.get("chapters_won", [])
+		if not _arr_has_int(cw, _chapter_id):
+			cw.append(_chapter_id)
+			_save["chapters_won"] = cw
+	else:
+		st["failures"] = int(st.get("failures", 0)) + 1
+	# v1.4 成就：连续同阵容
+	var sorted_roster: Array = roster.duplicate()
+	sorted_roster.sort()
+	var last_roster: Array = _save.get("last_roster", []).duplicate()
+	last_roster.sort()
+	if roster.size() > 0 and sorted_roster == last_roster:
+		_save["team_streak"] = int(_save.get("team_streak", 0)) + 1
+	else:
+		_save["team_streak"] = 1
+	_save["last_roster"] = roster.duplicate()
 	_guest = METADATA_SCRIPT.roll_guest(_save)
 	var guest_txt: String = ""
 	if not _guest.is_empty():
 		var ck: Dictionary = METADATA_SCRIPT.check_guest(_save, _guest["id"], _save["adopted"])
 		METADATA_SCRIPT.set_guest_cd(_save, _guest["id"])
+		st["guests"] = int(st.get("guests", 0)) + 1  # v1.4 成就：接待计数
 		if ck["met"]:
 			_save["money"] += ck["reward"]
+			var gm: Array = _save.get("guests_met", [])
+			if not gm.has(_guest["id"]):
+				gm.append(_guest["id"])
+				_save["guests_met"] = gm
 			guest_txt = "\n客人「%s」来了：%s → 满意！存款 +%d" % [ck["name"], ck["desc"], ck["reward"]]
 		else:
 			guest_txt = "\n客人「%s」来了：%s → 没见到想看的猫，下次再来" % [ck["name"], ck["desc"]]
@@ -2097,26 +2585,41 @@ func _end_game(win: bool) -> void:
 	if win and _chapter_id < CHAPTER_SCRIPT.chapter_count():
 		var unlocked: Array = _save.get("chapters_unlocked", [1])
 		var next_ch: int = _chapter_id + 1
-		if not unlocked.has(next_ch):
+		if not _arr_has_int(unlocked, next_ch):
 			unlocked.append(next_ch)
 			_save["chapters_unlocked"] = unlocked
-			METADATA_SCRIPT.save_game(_save)
 			chapter_txt = "\n✨ 新章节解锁：%s！" % CHAPTER_SCRIPT.get_chapter(next_ch)["name"]
+	# v1.4 成就检测与解锁提示
+	var fresh: Array = _check_achievements()
+	var ach_txt: String = ""
+	if not fresh.is_empty():
+		for aid in fresh:
+			var aconf: Dictionary = ACHIEVE_SCRIPT.ACHIEVES[aid]
+			ach_txt += "\n🏅 成就解锁：%s（+%d 存款，主菜单领奖）" % [aconf["name"], ACHIEVE_SCRIPT.reward(aid)]
 	if win:
 		result_lbl.text = "守到天亮！"
 		result_lbl.add_theme_color_override("font_color", Color(1.0, 0.9, 0.6))
-		result_sub.text = "猫咪们保住了猫咖！\n波次 %d/15 · 击杀 %d 只 · 赚 %d 鱼干\n结算入账 +%d（存款 %d）%s%s\n（按 R 或点按钮再守一夜）" % [wave, kills, fish, income, _save["money"], guest_txt, chapter_txt]
+		result_sub.text = "猫咪们保住了猫咖！\n波次 %d/%d · 击杀 %d 只 · 赚 %d 鱼干\n结算入账 +%d（存款 %d）%s%s%s\n（按 R 或点按钮再守一夜）" % [wave, int(_chapter["waves"]), kills, fish, income, _save["money"], guest_txt, chapter_txt, ach_txt]
 		sfx_play("victory")
 	else:
 		result_lbl.text = "猫咖失守……"
 		result_lbl.add_theme_color_override("font_color", Color(1.0, 0.45, 0.4))
-		result_sub.text = "老鼠冲进了猫咖……\n守到第 %d 波 · 击杀 %d 只 · 赚 %d 鱼干\n结算入账 +%d（存款 %d）%s\n（按 R 或点按钮重新来过）" % [wave, kills, fish, income, _save["money"], guest_txt]
+		result_sub.text = "老鼠冲进了猫咖……\n守到第 %d 波 · 击杀 %d 只 · 赚 %d 鱼干\n结算入账 +%d（存款 %d）%s%s\n（按 R 或点按钮重新来过）" % [wave, kills, fish, income, _save["money"], guest_txt, ach_txt]
 		sfx_play("gameover")
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("restart"):
 		get_tree().reload_current_scene()
 		return
+	# v1.4 开场漫画：点击/空格/ESC 跳格
+	if state == "story":
+		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			_story_next()
+			return
+		if event is InputEventKey and event.pressed and not event.echo:
+			if event.keycode == KEY_SPACE or event.keycode == KEY_ESCAPE or event.keycode == KEY_ENTER:
+				_story_next()
+				return
 	# v0.8 拖拽布防：准备期/商店期左键拖猫（wave 期锁定）
 	if (state == "prep" or state == "shop") and not game_over:
 		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
@@ -2192,6 +2695,17 @@ func _process(delta: float) -> void:
 				f2.store_line("state=%s wave=%d enemies=%d queue=%d hearts=%d fish=%d" % [state, wave, enemies.size(), _spawn_queue.size(), hearts, fish])
 				f2.close()
 	_update_drag()
+	# v1.4 连杀窗口衰减
+	if _combo_t > 0.0:
+		_combo_t -= delta
+		if _combo_t <= 0.0:
+			_combo = 0
+	# v1.4 成就检测：本局是否有猫瘫倒过
+	if not bool(_run_stats.get("any_down", false)) and (state == "wave" or state == "shop"):
+		for cu2 in cat_units:
+			if is_instance_valid(cu2) and cu2.down_until > 0.0:
+				_run_stats["any_down"] = true
+				break
 	# v1.3 场地效果：公园水池回血（pool_regen）
 	if chapter_effect == "pool_regen" and (state == "wave" or state == "shop") and not game_over:
 		_pool_tick += delta
@@ -2202,6 +2716,7 @@ func _process(delta: float) -> void:
 			for cu in cat_units:
 				if is_instance_valid(cu) and cu.global_position.distance_to(pp) <= pr:
 					cu.heal(1.0)
+					_run_stats["pool_heal"] = float(_run_stats.get("pool_heal", 0.0)) + 1.0  # v1.4 成就统计
 					fx_burst(cu.global_position, Color(0.4, 0.75, 0.9), 3)
 	# v0.9 波次横幅弹跳动画
 	if _banner_t > 0.0:
@@ -2234,6 +2749,8 @@ func _process(delta: float) -> void:
 		match state:
 			"menu":
 				pass  # v0.9 主菜单：等点「开始守夜」
+			"story":
+				pass  # v1.4 开场漫画：等点击跳格（_unhandled_input）
 			"intro":
 				intro_timer -= delta
 				if intro_timer <= 0.0:
@@ -2279,6 +2796,8 @@ func _refresh_hud() -> void:
 	match state:
 		"menu":
 			state_lbl.text = ""
+		"story":
+			state_lbl.text = "第 %s 章 · %s" % ["一二三四"[_story_ch - 1] if _story_ch <= 4 else str(_story_ch), _chapter["name"]]  # v1.4 开场漫画
 		"intro":
 			state_lbl.text = "老鼠快来了，猫咪们各就各位！"
 		"prep":

@@ -253,6 +253,8 @@ func _find_target() -> Variant:
 func cast_skill() -> void:
 	if not is_instance_valid(main):
 		return
+	if main.has_method("report_skill_use"):
+		main.report_skill_use()  # v1.4 成就统计
 	var sk: String = conf.get("skill", "")
 	# v1.1 猫薄荷狂热科技：技能伤害乘数（临时放大 dmg，match 结束后恢复）
 	var sk_mult: float = main.tech_mult("skill_dmg_pct") if main.has_method("tech_mult") else 1.0
@@ -267,6 +269,7 @@ func cast_skill() -> void:
 			for e in main.enemies:
 				if is_instance_valid(e) and e.has_method("take_hit"):
 					e.take_hit(dmg * t_mult)
+					main.report_skill_damage(dmg * t_mult)  # v1.4 成就统计
 					main.fx_burst(e.global_position, Color(0.95, 0.8, 0.35), 8)
 			main.shake(0.5)
 			if awaken == "b":
@@ -281,6 +284,7 @@ func cast_skill() -> void:
 					e.apply_slow(slow_amt, 3.0)
 				if is_instance_valid(e) and e.has_method("take_hit") and global_position.distance_to(e.global_position) <= atk_range + 40.0:
 					e.take_hit(dmg * 3.0)
+					main.report_skill_damage(dmg * 3.0)  # v1.4 成就统计
 			_flash = 0.5
 			if awaken == "b":
 				_fear_until = float(Time.get_ticks_msec()) + 3000.0
@@ -306,6 +310,7 @@ func cast_skill() -> void:
 			for e in tops:
 				if is_instance_valid(e):
 					e.take_hit(dmg * 1.8)
+					main.report_skill_damage(dmg * 1.8)  # v1.4 成就统计
 					main.fx_burst(e.global_position, Color(1.0, 0.7, 0.3), 6)
 			if tops.size() > 0:
 				main.float_text("连环爪×3！", global_position + Vector2(0, -60), Color(1.0, 0.6, 0.3))
@@ -313,6 +318,7 @@ func cast_skill() -> void:
 			var t1: Variant = _find_target()
 			if is_instance_valid(t1):
 				t1.take_hit(dmg * 1.5)
+				main.report_skill_damage(dmg * 1.5)  # v1.4 成就统计
 				if t1.has_method("knockback"):
 					t1.knockback(120.0)
 				if t1.has_method("stun"):
@@ -341,6 +347,7 @@ func cast_skill() -> void:
 			for e in main.enemies:
 				if is_instance_valid(e) and e.has_method("take_hit"):
 					e.take_hit(dmg * 1.2)
+					main.report_skill_damage(dmg * 1.2)  # v1.4 成就统计
 					if e.has_method("knockback"):
 						e.knockback(80.0)
 			main.shake(0.35)
@@ -359,6 +366,7 @@ func cast_skill() -> void:
 			for e in tops2:
 				if is_instance_valid(e):
 					e.take_hit(dmg * 2.5)
+					main.report_skill_damage(dmg * 2.5)  # v1.4 成就统计
 					main.fx_burst(e.global_position, Color(0.6, 0.4, 0.2), 5)
 			if tops2.size() > 0:
 				main.float_text("闪现突袭！", global_position + Vector2(0, -60), Color(0.8, 0.6, 0.4))
@@ -366,6 +374,7 @@ func cast_skill() -> void:
 			for e in main.enemies:
 				if is_instance_valid(e) and e.has_method("take_hit"):
 					e.take_hit(dmg * 0.9)
+					main.report_skill_damage(dmg * 0.9)  # v1.4 成就统计
 			main.shake(0.25)
 			main.float_text("贴地飞盘！", global_position + Vector2(0, -60), Color(0.9, 0.8, 0.5))
 		"shihou":  # 狮子王·狮吼：全场眩晕 1.5s
