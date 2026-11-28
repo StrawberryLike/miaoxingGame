@@ -43,6 +43,7 @@ var item: Dictionary = {}    # 装备（v0.7，每猫 1 件）
 var _bond_effects: Dictionary = {}   # 最近一次羁绊效果（equip 时重算用）
 var _regen_timer: float = 0.0
 var down_until: float = 0.0   # 瘫倒状态（>0 时无行动，到时满血复活）
+var move_cd: float = 0.0      # v1.5 战斗期拖拽冷却（>0 时 wave 态不可拖拽，prep/shop 无视）
 var awaken: String = ""       # v1.2 觉醒分支（""=未觉醒，"a"/"b"）
 var _fear_until: float = 0.0  # v1.2 夜瞳觉醒B：恐惧领域剩余时间
 var _fear_tick: float = 0.0   # 领域伤害节拍
@@ -229,6 +230,10 @@ func attack_mode() -> String:
 func star_up() -> void:
 	star = mini(star + 1, load("res://scripts/shop_logic.gd").STAR_MAX)
 	_apply_stats()
+
+# v1.5 技能就绪判定（点击猫放技能用：CD 好且未瘫倒）
+func skill_ready() -> bool:
+	return _skill_timer <= 0.0 and down_until <= 0.0
 
 # ── 兼容旧升级接口（v0.3 遗留；v0.6 起成长走升星/装备）──
 func upgrade_cost() -> int:
@@ -480,6 +485,7 @@ func _process(delta: float) -> void:
 		return
 	_flash = maxf(0.0, _flash - delta)
 	_skill_timer = maxf(0.0, _skill_timer - delta)
+	move_cd = maxf(0.0, move_cd - delta)  # v1.5 战斗拖拽冷却
 	_cd_timer -= delta
 	_beam_t = maxf(0.0, _beam_t - delta)
 	# 回血（羁绊 regen + 装备 regen + v1.2 觉醒光环 buff）

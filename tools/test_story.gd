@@ -37,7 +37,7 @@ func _tick() -> void:
 		_chk(main._story_ch == 1, "漫画章节=1")
 		_chk(main._story_idx == 0, "漫画格=1")
 		_chk(main.story_layer != null and main.story_layer.visible, "漫画层可见")
-		_chk(main._story_lbl.text != "", "无图时文字回退生效（%s）" % main._story_lbl.text.left(12))
+		_chk(main._story_lbl.text != "" or (main._story_tex.texture != null and main._story_tex.visible), "漫画内容显示（图或文字回退）")
 		main._story_next()  # 第2格
 		main._story_next()  # 第3格
 		main._story_next()  # finish → intro

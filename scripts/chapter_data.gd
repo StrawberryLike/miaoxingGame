@@ -4,11 +4,23 @@ class_name ChapterData
 # 章节配置：4 章地图/洞口/猫位/场地效果/Boss
 # spawn_holes: 洞口坐标数组；cat_spots: 默认猫位数组；waves: 总波数
 # effect: 场地效果描述键（实现于 main_td._apply_chapter_effect）
+# v1.5 塔防路径（GDD v1.5 Q1 按推荐：每章 1 条主路径，各洞口经支线汇入）：
+#   path_main: 主路径点数组（首点=汇合点，末点=猫咖门）
+#   path_spur: 与 spawn_holes 一一对应的支线数组（洞口→汇合点的中间点，不含洞口自身）
 const CHAPTERS := {
 	1: {
 		"name": "猫咖后院",
 		"waves": 15,
 		"cafe_door": Vector2(640.0, 150.0),
+		"path_main": [
+			Vector2(640.0, 560.0), Vector2(640.0, 440.0), Vector2(490.0, 340.0),
+			Vector2(560.0, 240.0), Vector2(640.0, 150.0),
+		],
+		"path_spur": [
+			[Vector2(360.0, 640.0)],
+			[],
+			[Vector2(920.0, 640.0)],
+		],
 		"spawn_holes": [Vector2(150.0, 660.0), Vector2(640.0, 690.0), Vector2(1130.0, 660.0)],
 		"cat_spots": [
 			Vector2(430.0, 470.0), Vector2(640.0, 470.0), Vector2(850.0, 470.0),
@@ -23,6 +35,14 @@ const CHAPTERS := {
 		"name": "深夜小巷",
 		"waves": 12,
 		"cafe_door": Vector2(640.0, 130.0),
+		"path_main": [
+			Vector2(640.0, 540.0), Vector2(530.0, 430.0), Vector2(640.0, 320.0),
+			Vector2(640.0, 130.0),
+		],
+		"path_spur": [
+			[Vector2(380.0, 590.0)],
+			[Vector2(900.0, 590.0)],
+		],
 		"spawn_holes": [Vector2(150.0, 600.0), Vector2(1130.0, 600.0)],  # 两洞口
 		"cat_spots": [
 			Vector2(430.0, 440.0), Vector2(640.0, 440.0), Vector2(850.0, 440.0),
@@ -37,6 +57,16 @@ const CHAPTERS := {
 		"name": "公园草地",
 		"waves": 15,
 		"cafe_door": Vector2(640.0, 140.0),
+		"path_main": [
+			Vector2(640.0, 580.0), Vector2(640.0, 450.0), Vector2(560.0, 330.0),
+			Vector2(640.0, 220.0), Vector2(640.0, 140.0),
+		],
+		"path_spur": [
+			[Vector2(340.0, 660.0)],
+			[Vector2(560.0, 680.0)],
+			[Vector2(720.0, 680.0)],
+			[Vector2(940.0, 660.0)],
+		],
 		"spawn_holes": [Vector2(150.0, 660.0), Vector2(470.0, 700.0), Vector2(810.0, 700.0), Vector2(1130.0, 660.0)],  # 四洞口
 		"cat_spots": [
 			Vector2(400.0, 460.0), Vector2(640.0, 460.0), Vector2(880.0, 460.0),
@@ -51,6 +81,15 @@ const CHAPTERS := {
 		"name": "雪山之巅",
 		"waves": 15,
 		"cafe_door": Vector2(640.0, 140.0),
+		"path_main": [
+			Vector2(640.0, 560.0), Vector2(510.0, 450.0), Vector2(640.0, 330.0),
+			Vector2(750.0, 240.0), Vector2(640.0, 140.0),
+		],
+		"path_spur": [
+			[Vector2(360.0, 640.0)],
+			[],
+			[Vector2(920.0, 640.0)],
+		],
 		"spawn_holes": [Vector2(150.0, 660.0), Vector2(640.0, 700.0), Vector2(1130.0, 660.0)],
 		"cat_spots": [
 			Vector2(430.0, 460.0), Vector2(640.0, 460.0), Vector2(850.0, 460.0),

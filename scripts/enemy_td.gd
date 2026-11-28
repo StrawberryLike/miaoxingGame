@@ -53,7 +53,7 @@ var _sprite: Sprite2D = null        # 真精灵（有则优先显示）
 var _flash: float = 0.0             # 受击闪白
 var _prev_x: float = 0.0            # 用于精灵左右翻转
 
-func setup(p_main: Variant, p_kind: int, p_wave: int, p_spawn: Vector2 = Vector2(640.0, 715.0)) -> void:
+func setup(p_main: Variant, p_kind: int, p_wave: int, p_spawn: Vector2 = Vector2(640.0, 715.0), p_path: Array = []) -> void:
 	main = p_main
 	kind = p_kind
 	var conf: Dictionary = KIND_CONF[p_kind]
@@ -61,15 +61,21 @@ func setup(p_main: Variant, p_kind: int, p_wave: int, p_spawn: Vector2 = Vector2
 	max_hp = hp
 	base_speed = conf["speed"]
 	fish = conf["fish"]
-	# v0.8 防守战：出生洞口 → 猫咖门前（两点直线，不再沿小路）；v1.3 章节门改为 cafe_door 变量
-	var target: Vector2
-	if is_instance_valid(main) and "cafe_door" in main:
-		target = main.cafe_door
-	elif is_instance_valid(main) and "CAFE_DOOR" in main:
-		target = main.CAFE_DOOR
+	# v1.5 塔防路径（GDD v1.5 Q1）：外部传入完整路径（[洞口] + 支线 + 主路径）；空则回退两点直线
+	if p_path.size() >= 2:
+		path_points = PackedVector2Array()
+		for pt in p_path:
+			path_points.append(Vector2(pt))
 	else:
-		target = Vector2(640.0, 130.0)
-	path_points = PackedVector2Array([p_spawn, target])
+		# v0.8 防守战回退：出生洞口 → 猫咖门前（两点直线）
+		var target: Vector2
+		if is_instance_valid(main) and "cafe_door" in main:
+			target = main.cafe_door
+		elif is_instance_valid(main) and "CAFE_DOOR" in main:
+			target = main.CAFE_DOOR
+		else:
+			target = Vector2(640.0, 130.0)
+		path_points = PackedVector2Array([p_spawn, target])
 	_recalc_segs()
 	# 加载真精灵（不存在则几何回退）
 	var tex_path: String = "res://assets/sprites/" + KIND_SPRITE[p_kind] + ".png"

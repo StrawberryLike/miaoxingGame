@@ -92,6 +92,12 @@ var intro_timer: float = INTRO_TIME
 var prep_timer: float = PREP_TIME
 var _drag_cat: Variant = null      # 拖拽中的猫（布防）
 var _drag_off: Vector2 = Vector2.ZERO
+# v1.5 点猫放技能 + wave 拖拽救急（GDD v1.5 Q2/Q3）
+var _tap_cat: Variant = null       # 左键按下的猫（tap=技能 / 拖动=换位）
+var _press_pos: Vector2 = Vector2.ZERO
+var _tap_dragging: bool = false    # 按下后已拖动超过阈值
+const TAP_DRAG_PX := 8.0           # 超过此位移视为拖拽而非点击
+const MOVE_CD_S := 10.0            # 战斗期拖拽救急冷却（秒）
 var _spawn_queue: Array = []
 var _spawn_timer: float = 0.0
 var _shake_t: float = 0.0
@@ -353,7 +359,15 @@ func _ready() -> void:
 func _add_cat_to_roster(id: String) -> void:
 	var cu: Variant = CAT_UNIT_SCRIPT.new()
 	world.add_child(cu)
-	cu.setup(self, id, default_spots[roster.size()])
+	# v1.5 布阵存档：优先还原上局驻防坐标（GDD v1.5 §7），否则用章节默认猫位
+	var spot: Vector2 = default_spots[roster.size()]
+	var fm2: Dictionary = _save.get("formation", {})
+	if fm2.has(id):
+		var p2: Array = fm2[id]
+		if p2.size() >= 2:
+			spot = Vector2(float(p2[0]), float(p2[1]))
+			spot = spot.clamp(Vector2(30, 200), Vector2(1250, 680))
+	cu.setup(self, id, spot)
 	roster.append(id)
 	cat_units.append(cu)
 	# 猫名牌（挂在 HUD 层：永远浮在世界之上，不受战斗特效/半透明面板压暗）
@@ -2286,6 +2300,7 @@ func _spawn_one(force_kind: int = -1, p_wave: int = -1) -> void:
 	# v1.3 章节：洞口数组按章节配置（2/3/4 洞），洞口径渐进规则保持「波数比例」
 	var n_holes: int = hole_pos.size()
 	var spawn_pos: Vector2 = hole_pos[0] if n_holes > 0 else Vector2(640.0, 690.0)
+	var spawn_idx: int = 0
 	if kind != 6:
 		var pool: Array = [0]
 		if wave == 3 and n_holes >= 2:
@@ -2294,8 +2309,17 @@ func _spawn_one(force_kind: int = -1, p_wave: int = -1) -> void:
 			pool = [1, 2]
 		elif wave >= 5:
 			pool = range(n_holes)
-		spawn_pos = hole_pos[pool[randi_range(0, pool.size() - 1)]]
-	e.setup(self, kind, p_wave if p_wave >= 0 else wave, spawn_pos)
+		spawn_idx = pool[randi_range(0, pool.size() - 1)]
+		spawn_pos = hole_pos[spawn_idx]
+	# v1.5 塔防路径（GDD v1.5 Q1）：[洞口] + 支线 + 主路径 拼成完整路径传给老鼠
+	var full_path: Array = [spawn_pos]
+	if _chapter.has("path_spur") and spawn_idx < _chapter["path_spur"].size():
+		for pt in _chapter["path_spur"][spawn_idx]:
+			full_path.append(Vector2(pt))
+	if _chapter.has("path_main"):
+		for pt in _chapter["path_main"]:
+			full_path.append(Vector2(pt))
+	e.setup(self, kind, p_wave if p_wave >= 0 else wave, spawn_pos, full_path)
 	# v1.3 章节 Boss：按 _chapter["boss"] 配置覆盖数值与名牌
 	if kind == 6:
 		e.boss_id = _chapter["boss"]
@@ -2460,10 +2484,13 @@ func heal_heart(n: int = 1) -> void:
 func _on_skill(idx: int) -> void:
 	if idx >= cat_units.size():
 		return
-	var cu: Variant = cat_units[idx]
+	_cast_skill_cu(cat_units[idx])
+
+# v1.5 点猫放技能（GDD v1.5 Q3 按推荐）：直接对猫释放，CD 检查同技能按钮
+func _cast_skill_cu(cu: Variant) -> void:
 	if game_over or not is_instance_valid(cu):
 		return
-	if cu._skill_timer > 0.0:
+	if not cu.skill_ready():
 		sfx_play("hurt")
 		return
 	cu._skill_timer = cu.skill_cd
@@ -2564,6 +2591,12 @@ func _end_game(win: bool) -> void:
 	else:
 		_save["team_streak"] = 1
 	_save["last_roster"] = roster.duplicate()
+	# v1.5 布阵存档（GDD v1.5 §7）：记录每只猫的驻防坐标，下次开局默认还原
+	var fm: Dictionary = {}
+	for cu in cat_units:
+		if is_instance_valid(cu):
+			fm[cu.cat_id] = [cu.home.x, cu.home.y]
+	_save["formation"] = fm
 	_guest = METADATA_SCRIPT.roll_guest(_save)
 	var guest_txt: String = ""
 	if not _guest.is_empty():
@@ -2620,7 +2653,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			if event.keycode == KEY_SPACE or event.keycode == KEY_ESCAPE or event.keycode == KEY_ENTER:
 				_story_next()
 				return
-	# v0.8 拖拽布防：准备期/商店期左键拖猫（wave 期锁定）
+	# v0.8 拖拽布防：准备期/商店期左键拖猫（无冷却）
 	if (state == "prep" or state == "shop") and not game_over:
 		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 			if event.pressed:
@@ -2638,6 +2671,34 @@ func _unhandled_input(event: InputEvent) -> void:
 				if _drag_cat != null and is_instance_valid(_drag_cat):
 					_drag_cat.home = _drag_cat.global_position  # 松手=新驻防点
 				_drag_cat = null
+	# v1.5 战斗期（wave）：点击猫放技能 / 拖动救急换位（GDD v1.5 Q2/Q3 按推荐）
+	elif state == "wave" and not game_over:
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+			if event.pressed:
+				var mp2: Vector2 = get_global_mouse_position()
+				_press_pos = mp2
+				_tap_dragging = false
+				_tap_cat = null
+				var best2: Variant = null
+				var best_d2: float = 48.0
+				for cu2 in cat_units:
+					if is_instance_valid(cu2) and cu2.global_position.distance_to(mp2) < best_d2:
+						best2 = cu2
+						best_d2 = cu2.global_position.distance_to(mp2)
+				if best2 != null:
+					_tap_cat = best2
+			else:
+				if _tap_cat != null and is_instance_valid(_tap_cat):
+					if _tap_dragging:
+						# 拖动救急：落点=新驻防点，进入 10 秒移动冷却
+						_tap_cat.home = _tap_cat.global_position
+						_tap_cat.move_cd = MOVE_CD_S
+						_drag_cat = null
+					else:
+						# 点击（未拖动）=放技能
+						_cast_skill_cu(_tap_cat)
+				_tap_cat = null
+				_tap_dragging = false
 	if event is InputEventKey and event.pressed and not event.echo:
 		var key_list := [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8]
 		for i in key_list.size():
@@ -2695,6 +2756,12 @@ func _process(delta: float) -> void:
 				f2.store_line("state=%s wave=%d enemies=%d queue=%d hearts=%d fish=%d" % [state, wave, enemies.size(), _spawn_queue.size(), hearts, fish])
 				f2.close()
 	_update_drag()
+	# v1.5 战斗期点猫：位移超过阈值 → 转为拖拽救急（move_cd 冷却中不可拖）
+	if _tap_cat != null and is_instance_valid(_tap_cat) and not _tap_dragging and _drag_cat == null:
+		if get_global_mouse_position().distance_to(_press_pos) > TAP_DRAG_PX and _tap_cat.move_cd <= 0.0:
+			_tap_dragging = true
+			_drag_cat = _tap_cat
+			_drag_off = _tap_cat.global_position - get_global_mouse_position()
 	# v1.4 连杀窗口衰减
 	if _combo_t > 0.0:
 		_combo_t -= delta

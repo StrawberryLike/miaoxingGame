@@ -50,6 +50,7 @@ static func default_save() -> Dictionary:
 		"chapters_won": [],       # 通关过的章节号
 		"team_streak": 0,         # 连续同阵容局数
 		"last_roster": [],        # 上局首发阵容
+		"formation": {},          # v1.5 布阵存档：猫 id → [x, y] 驻防坐标
 	}
 
 

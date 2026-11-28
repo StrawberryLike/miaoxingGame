@@ -19,7 +19,8 @@ func _check(name: String, cond: bool) -> void:
 func _init() -> void:
 	# 1. default_save 结构
 	var s: Dictionary = MD.default_save()
-	_check("default_save 六字段", s.keys().size() == 6 and s["money"] == 0 and s["games_played"] == 0)
+	_check("default_save 核心字段", s["money"] == 0 and s["games_played"] == 0 and s.has("chapters_unlocked"))
+	_check("v1.5 布阵存档字段", s.has("formation") and s["formation"] is Dictionary)
 	_check("默认看板猫 huzi/huajuan", s["adopted"] == ["huzi", "huajuan"])
 
 	# 2. 存档 round-trip（用内存 dict 直接测逻辑；文件读写单独测一次）
